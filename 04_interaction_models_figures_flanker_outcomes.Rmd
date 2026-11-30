@@ -1,0 +1,829 @@
+---
+title: "03_interaction_models_flanker_outcome"
+output: html_document
+date: "2026-10-20"
+editor_options: 
+  chunk_output_type: console
+---
+
+Libraries and data
+
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+library(lme4)
+library(lmerTest)
+library(ggeffects)
+library(mgcv)
+library(interactions)
+library(gratia)
+library(tidyverse)
+library(effectsize)
+
+setwd("C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker")
+
+dat <- read.csv("./Data/20261113_dr2star_flanker_bisbas_htks_cbq_bpm.csv", header = TRUE)
+```
+
+
+Cleaning chunk.
+
+Calculates:
+1) Striatum average
+2) Age-residualized scores
+3) Z-scores
+
+```{r Cleaning chunk}
+gam_resid <- function(var, data){
+
+  mod <- gam(
+    as.formula(
+      paste(var, "~ s(age)")
+    ),
+    data = data,
+    method = "REML",
+    na.action = na.exclude
+  )
+
+  as.numeric(scale(resid(mod)))
+}
+
+dat <- dat %>%
+  mutate(
+    striatum_avg = (caudate_avg + putamen_avg + accumbens_avg)/3
+    )
+
+#Calculating striatum avg and Residuals
+dat <- dat %>%
+  mutate(
+    striatum_resid  = gam_resid("striatum_avg", .),
+    accumbens_resid = gam_resid("accumbens_avg", .),
+    putamen_resid   = gam_resid("putamen_avg", .),
+    pallidum_resid  = gam_resid("pallidum_avg", .),
+    caudate_resid   = gam_resid("caudate_avg", .),
+    
+    CSS__resid = gam_resid("CSS", .),
+    AASS_resid = gam_resid("AASS", .),
+    MRTCI_resid = gam_resid("MRTCI", .),
+    MRTICI_resid = gam_resid("MRTICI", .),
+    RTI_resid = gam_resid("RTI", .)
+  )
+
+#Z-scoring
+dat <- dat %>%
+  mutate(
+    age_z = as.numeric(scale(age)),
+
+    caudate_avg_z = as.numeric(scale(caudate_avg)),
+    putamen_avg_z = as.numeric(scale(putamen_avg)),
+    pallidum_avg_z = as.numeric(scale(pallidum_avg)),
+    accumbens_avg_z = as.numeric(scale(accumbens_avg)),
+    striatum_avg_z = as.numeric(scale(striatum_avg)),
+
+    CSS_z = as.numeric(scale(CSS)),
+    AASS_z = as.numeric(scale(AASS)),
+    MRTCI_z = as.numeric(scale(MRTCI)),
+    MRTICI_z = as.numeric(scale(MRTICI)),
+    RTI_z = as.numeric(scale(RTI))
+  )
+```
+
+CSS is the main outcome variables.
+
+```{r}
+dat$sex <- as.factor(dat$sex)
+
+CSS_int <- lm(CSS ~ 1 + sex + mean_fd + age_z*striatum_resid, 
+              data = dat %>% filter(keep170 == TRUE), 
+              na.action = na.exclude)
+summary(CSS_int)
+
+plot(ggpredict(CSS_int, terms = c("age_z", "striatum_resid"), show_data = TRUE))
+johnson_neyman(CSS_int, pred = "striatum_resid", modx = "age_z")
+
+eta_squared(CSS_int, partial = TRUE)
+r2_semipartial(CSS_int)
+
+a<-sim_slopes(
+  CSS_int,
+  pred = "age_z",
+  modx = "striatum_resid"
+)
+```
+
+Simple slopes plot.
+
+```{r}
+dat %>% 
+  filter(keep170 == TRUE) %>%
+  summarise(min_age = min(age_z),
+            max_age = max(age_z),
+            mean_age = mean(age),
+            sd_age = sd(age))
+
+
+pred <- ggpredict(
+  CSS_int,
+  terms = c(
+    "age_z [-2.02:2.2 by=.1]",
+    "striatum_resid [-1,0,1]"
+    )
+  )
+
+
+#Calculated. Ugly but works.
+age_mean <- 8.708926
+age_sd <- 1.273768
+pred$age_years <- pred$x * age_sd + age_mean
+
+
+pred$Iron <- factor(
+  pred$group,
+  levels = c("-1", "0", "1"),
+  labels = c(
+    "Low Striatal Iron (-1 SD)",
+    "Mean Striatal Iron",
+    "High Striatal Iron (+1 SD)"
+  )
+)
+
+
+CSS_int_plot <- ggplot(
+  pred,
+  aes(
+    x = age_years,
+    y = predicted,
+    color = Iron,
+    fill = Iron
+    )
+  ) +
+  geom_point(data = dat %>% 
+               filter(keep170 == TRUE),
+             inherit.aes = FALSE,
+             aes(
+               x = age,
+               y = CSS
+               ),
+             colour = "black",
+             alpha = 0.25,
+             size = 0.5) +
+  geom_ribbon(
+    aes(
+      ymin = conf.low,
+      ymax = conf.high
+    ),
+    alpha = .3,
+    color = NA
+  ) +
+  geom_line(
+    linewidth = .5
+  ) +
+  labs(
+    x = "Age (years)",
+    y = "Change Sensitive Score",
+    color = NULL,
+    fill = NULL
+  ) +
+  scale_color_manual(
+    values = c(
+      "#8A99A8",
+      "#5D6B78",
+      "#2F3942"
+    )
+  ) +
+  scale_fill_manual(
+    values = c(
+      "#8A99A8",
+      "#5D6B78",
+      "#2F3942"
+    )
+  ) +
+  theme_classic() +
+  theme(
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.text = element_text(size = 5),
+    legend.position = "none"
+    #legend.key.height = unit(0.3, "cm"),
+    #legend.key.width = unit(0.4, "cm")
+    ) 
+CSS_int_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 3/CSS_int.pdf",
+  plot = CSS_int_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+  )
+```
+
+
+J/N plot. Easier to calculate with age not centered.
+
+```{r}
+# Refit using age in years rather than age_z
+CSS_int_age <- lm(
+  CSS ~ sex + mean_fd + age * striatum_resid,
+  data = dat %>% filter(keep170 == TRUE),
+  na.action = na.exclude
+  )
+
+summary(CSS_int_age)
+
+# Johnson-Neyman analysis in age units
+jn_css <- johnson_neyman(
+  CSS_int_age,
+  pred = "striatum_resid",
+  modx = "age"
+)
+
+# View interval
+jn_css
+
+
+jn_css_plot <- jn_css$plot
+
+# Main effect curve
+jn_css_plot$layers[[1]]$aes_params$colour <- "black"
+jn_css_plot$layers[[1]]$aes_params$linewidth <- 0.5
+
+# Confidence limit curves
+jn_css_plot$layers[[2]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[2]]$aes_params$linewidth <- 0.5
+
+jn_css_plot$layers[[3]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Horizontal zero line
+jn_css_plot$layers[[7]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Johnson-Neyman cutoff line
+jn_css_plot$layers[[9]]$aes_params$colour <- "black"
+jn_css_plot$layers[[9]]$aes_params$linetype <- "dashed"
+jn_css_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+#Range of observed data
+jn_css_plot$layers[[8]]$aes_params$linewidth <- 0.7
+
+
+# Publication-style plot
+jn_css_plot <- jn_css_plot +
+  theme_classic() +
+  labs(
+    x = "Age (years)",
+    y = "Slope of Striatal Iron on CSS"
+    ) +
+  scale_fill_manual(
+    values = c(
+      "#B0B0B0", # non-significant
+      "#404040" # significant
+      )
+    ) +
+  theme(
+    plot.title = element_blank(),
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.position = "none"
+)
+jn_css_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 3/jn_css_plot.pdf",
+  plot = jn_css_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+  )
+
+```
+
+
+Children with higher striatal iron than same ages peers show steeper age-related improvements in CSS.
+
+Follow up analyses...
+
+These should be corrected for multiple comparrisons.
+
+```{r}
+CSS_int_nacc <- lm(CSS ~ 1 + sex + mean_fd + age_z*accumbens_resid, 
+              data = dat %>% filter(keep170 == TRUE), 
+              na.action = na.exclude)
+summary(CSS_int_nacc)
+
+plot(ggpredict(CSS_int_nacc, terms = c("age_z", "accumbens_resid")), show_data = TRUE)
+johnson_neyman(CSS_int_nacc, pred = "accumbens_resid", "age_z")
+
+eta_squared(CSS_int_nacc, partial = TRUE)
+
+a<-sim_slopes(
+  CSS_int_nacc,
+  pred = "age_z",
+  modx = "accumbens_resid"
+)
+
+CSS_int_caudate <- lm(CSS ~ 1 + sex + mean_fd + age_z*caudate_resid, 
+              data = dat %>% filter(keep170 == TRUE), 
+              na.action = na.exclude)
+summary(CSS_int_caudate)
+
+plot(ggpredict(CSS_int_caudate, terms = c("age_z", "caudate_resid")), show_data = TRUE)
+plot(ggpredict(CSS_int_caudate, terms = c("caudate_resid")), show_data = TRUE)
+johnson_neyman(CSS_int_caudate, pred = "caudate_resid", "age_z")
+
+eta_squared(CSS_int_caudate, partial = TRUE)
+
+sim_slopes(
+  CSS_int_caudate,
+  pred = "age_z",
+  modx = "caudate_resid"
+)
+
+CSS_int_putamen <- lm(CSS ~ 1 + sex + mean_fd + age_z*putamen_resid, 
+              data = dat %>% filter(keep170 == TRUE), 
+              na.action = na.exclude)
+summary(CSS_int_putamen)
+
+plot(ggpredict(CSS_int_putamen, terms = c("age_z", "putamen_resid")), show_data = TRUE)
+johnson_neyman(CSS_int_putamen, pred = "putamen_resid", "age_z")
+
+eta_squared(CSS_int_putamen, partial = TRUE)
+#r2_semipartial(CSS_int)
+
+sim_slopes(
+  CSS_int_putamen,
+  pred = "age_z",
+  modx = "putamen_resid"
+)
+
+
+cor(
+  dat %>%
+    dplyr::select(
+      age_z,
+      caudate_resid,
+      putamen_resid,
+      accumbens_resid
+    )
+)
+
+fdr_table <- p.adjust(c(0.0154,0.4813,0.207),method = "fdr")
+#fdr_table <- p.adjust(c(0.0154,0.4813,0.207),method = "bonferroni")
+fdr_table
+```
+
+
+```{r NAcc int plot}
+pred_nacc <- ggpredict(
+  CSS_int_nacc,
+  terms = c(
+    "age_z [-2.02:2.2 by=.1]",
+    "accumbens_resid [-1,0,1]"
+    )
+  )
+
+#Calculated. Ugly but works.
+age_mean <- 8.708926
+age_sd <- 1.273768
+pred_nacc$age_years <- pred_nacc$x * age_sd + age_mean
+
+pred_nacc$Iron <- factor(
+  pred$group,
+  levels = c("-1", "0", "1"),
+  labels = c(
+    "Low NAcc Iron (-1 SD)",
+    "Mean NAcc Iron",
+    "High NAcc Iron (+1 SD)"
+  )
+)
+
+
+CSS_nacc_int_plot <- ggplot(
+  pred_nacc,
+  aes(
+    x = age_years,
+    y = predicted,
+    color = Iron,
+    fill = Iron
+    )
+  ) +
+  geom_point(data = dat %>% 
+               filter(keep170 == TRUE),
+             inherit.aes = FALSE,
+             aes(
+               x = age,
+               y = CSS
+               ),
+             colour = "black",
+             alpha = 0.25,
+             size = 0.5) +
+  geom_ribbon(
+    aes(
+      ymin = conf.low,
+      ymax = conf.high
+    ),
+    alpha = .3,
+    color = NA
+  ) +
+  geom_line(
+    linewidth = .5
+  ) +
+  labs(
+    x = "Age (years)",
+    y = "Change Sensitive Score",
+    color = NULL,
+    fill = NULL
+  ) +
+  scale_color_manual(
+    values = c(
+      "#F3C75F",
+      "#E69F00",
+      "#A65D00"
+    )
+  ) +
+  scale_fill_manual(
+    values = c(
+      "#F3C75F",
+      "#E69F00",
+      "#A65D00"
+    )
+  ) +
+  theme_classic() +
+  theme(
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.text = element_text(size = 5),
+    legend.position = "none"
+    #legend.key.height = unit(0.3, "cm"),
+    #legend.key.width = unit(0.4, "cm")
+    ) 
+CSS_nacc_int_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 3/CSS_nacc_int.pdf",
+  plot = CSS_nacc_int_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+  )
+```
+
+```{r}
+# Refit using age in years rather than age_z
+CSS_int_nacc <- lm(
+  CSS ~ sex + mean_fd + age * accumbens_resid,
+  data = dat %>% filter(keep170 == TRUE),
+  na.action = na.exclude
+  )
+
+summary(CSS_int_nacc)
+
+# Johnson-Neyman analysis in age units
+jn_css <- johnson_neyman(
+  CSS_int_nacc,
+  pred = "accumbens_resid",
+  modx = "age"
+)
+
+# View interval
+jn_css
+
+
+jn_css_plot <- jn_css$plot
+
+# Main effect curve
+jn_css_plot$layers[[1]]$aes_params$colour <- "black"
+jn_css_plot$layers[[1]]$aes_params$linewidth <- 0.5
+
+# Confidence limit curves
+jn_css_plot$layers[[2]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[2]]$aes_params$linewidth <- 0.5
+
+jn_css_plot$layers[[3]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Horizontal zero line
+jn_css_plot$layers[[7]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Johnson-Neyman cutoff line
+jn_css_plot$layers[[9]]$aes_params$colour <- "black"
+jn_css_plot$layers[[9]]$aes_params$linetype <- "dashed"
+jn_css_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+jn_css_plot$layers[[10]]$aes_params$colour <- "black"
+jn_css_plot$layers[[9]]$aes_params$linetype <- "dashed"
+jn_css_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+#Range of observed data
+jn_css_plot$layers[[8]]$aes_params$linewidth <- 0.7
+
+
+# Publication-style plot
+jn_css_plot <- jn_css_plot +
+  theme_classic() +
+  labs(
+    x = "Age (years)",
+    y = "Slope of NAcc Iron on CSS"
+    ) +
+  scale_fill_manual(
+    values = c(
+      "#A65D00", # non-significant
+      "#F3C75F"# significant
+      )
+    ) +
+  theme(
+    plot.title = element_blank(),
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.position = "none"
+)
+jn_css_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 3/jn_css_nacc_plot.pdf",
+  plot = jn_css_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+  )
+```
+
+
+Great. So given, that the interaction is significant, now I want to see what
+is driving the interaction, congruent vs incongruent trials?
+
+```{r}
+MRTCI_int_nacc <- lm(MRTCI ~ 1 + sex + mean_fd + age_z*accumbens_resid, 
+              data = dat %>% filter(keep170 == TRUE), 
+              na.action = na.exclude)
+summary(MRTCI_int_nacc)
+
+plot(ggpredict(MRTCI_int_nacc, terms = c("age_z", "accumbens_resid")), show_data = TRUE)
+johnson_neyman(MRTCI_int_nacc, pred = "accumbens_resid", "age_z")
+
+eta_squared(MRTCI_int_nacc, partial = TRUE)
+#r2_semipartial(CSS_int)
+
+sim_slopes(
+  MRTCI_int_nacc,
+  pred = "age_z",
+  modx = "accumbens_resid"
+)
+
+MRTICI_int_nacc <- lm(MRTICI ~ 1 + sex + mean_fd + age_z*accumbens_resid, 
+              data = dat %>% filter(keep170 == TRUE), 
+              na.action = na.exclude)
+summary(MRTICI_int_nacc)
+
+plot(ggpredict(MRTICI_int_nacc, terms = c("age_z", "accumbens_resid")), show_data = TRUE)
+johnson_neyman(MRTICI_int_nacc, pred = "accumbens_resid", "age_z")
+
+
+eta_squared(MRTICI_int_nacc, partial = TRUE)
+#r2_semipartial(CSS_int)
+
+sim_slopes(
+  MRTICI_int_nacc,
+  pred = "age_z",
+  modx = "putamen_resid"
+)
+
+fdr_table <- p.adjust(c(0.0525,0.03593),method = "fdr")
+#fdr_table <- p.adjust(c(0.0154,0.4813,0.207),method = "bonferroni")
+fdr_table
+```
+
+
+```{r}
+dat %>% 
+  filter(keep170 == TRUE) %>%
+  summarise(min_age = min(age_z),
+            max_age = max(age_z),
+            mean_age = mean(age),
+            sd_age = sd(age))
+
+
+pred <- ggpredict(
+  MRTICI_int_nacc,
+  terms = c(
+    "age_z [-2.02:2.2 by=.1]",
+    "accumbens_resid [-1,0,1]"
+    )
+  )
+
+
+#Calculated. Ugly but works.
+age_mean <- 8.708926
+age_sd <- 1.273768
+pred$age_years <- pred$x * age_sd + age_mean
+
+
+pred$Iron <- factor(
+  pred$group,
+  levels = c("-1", "0", "1"),
+  labels = c(
+    "Low NAcc Iron (-1 SD)",
+    "Mean NAcc Iron",
+    "High NAcc Iron (+1 SD)"
+  )
+)
+
+
+MRTICI_int_plot <- ggplot(
+  pred,
+  aes(
+    x = age_years,
+    y = predicted,
+    color = Iron,
+    fill = Iron
+    )
+  ) +
+  geom_point(data = dat %>% 
+               filter(keep170 == TRUE),
+             inherit.aes = FALSE,
+             aes(
+               x = age,
+               y = MRTICI
+               ),
+             colour = "black",
+             alpha = 0.25,
+             size = 0.5) +
+  geom_ribbon(
+    aes(
+      ymin = conf.low,
+      ymax = conf.high
+    ),
+    alpha = .3,
+    color = NA
+  ) +
+  geom_line(
+    linewidth = .5
+  ) +
+  labs(
+    x = "Age (years)",
+    y = "Median RT (Incongruent Trials)",
+    color = NULL,
+    fill = NULL
+  ) +
+  scale_color_manual(
+    values = c(
+      "#F3C75F",
+      "#E69F00",
+      "#A65D00"
+    )
+  ) +
+  scale_fill_manual(
+    values = c(
+      "#F3C75F",
+      "#E69F00",
+      "#A65D00"
+    )
+  ) +
+  theme_classic() +
+  theme(
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.text = element_text(size = 5),
+    legend.position = "none"
+    #legend.key.height = unit(0.3, "cm"),
+    #legend.key.width = unit(0.4, "cm")
+    ) 
+MRTICI_int_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 3/MRTICI_int_plot.pdf",
+  plot = MRTICI_int_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+  )
+```
+
+
+
+```{r}
+# Refit using age in years rather than age_z
+MRTICI_int_nacc <- lm(
+  MRTICI ~ sex + mean_fd + age * accumbens_resid,
+  data = dat %>% filter(keep170 == TRUE),
+  na.action = na.exclude
+  )
+
+summary(MRTICI_int_nacc)
+
+# Johnson-Neyman analysis in age units
+jn_css <- johnson_neyman(
+  MRTICI_int_nacc,
+  pred = "accumbens_resid",
+  modx = "age"
+)
+
+# View interval
+jn_css
+
+
+jn_css_plot <- jn_css$plot
+
+# Main effect curve
+jn_css_plot$layers[[1]]$aes_params$colour <- "black"
+jn_css_plot$layers[[1]]$aes_params$linewidth <- 0.5
+
+# Confidence limit curves
+jn_css_plot$layers[[2]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[2]]$aes_params$linewidth <- 0.5
+
+jn_css_plot$layers[[3]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Horizontal zero line
+jn_css_plot$layers[[7]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Johnson-Neyman cutoff line
+jn_css_plot$layers[[9]]$aes_params$colour <- "black"
+jn_css_plot$layers[[9]]$aes_params$linetype <- "dashed"
+jn_css_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+#jn_css_plot$layers[[10]]$aes_params$colour <- "black"
+#jn_css_plot$layers[[9]]$aes_params$linetype <- "dashed"
+#jn_css_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+#Range of observed data
+jn_css_plot$layers[[8]]$aes_params$linewidth <- 0.7
+
+
+# Publication-style plot
+jn_css_plot <- jn_css_plot +
+  theme_classic() +
+  labs(
+    x = "Age (years)",
+    y = "Slope of NAcc Iron on MRTICI"
+    ) +
+  scale_fill_manual(
+    values = c(
+      "#A65D00", # non-significant
+      "#F3C75F"# significant
+      )
+    ) +
+  theme(
+    plot.title = element_blank(),
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.position = "none"
+)
+jn_css_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 3/jn_MRTICI_nacc_plot.pdf",
+  plot = jn_css_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+  )
+```
+
+
+The CSS effect is being driven primarily by RT improvements, particularly under incongruent conditions.
+
+NAcc iron is associated with developmental differences in inhibitory-control efficiency.
+
+Follow-up analyses indicated that the NAcc iron interaction was evident for mean reaction time measures, particularly incongruent-trial reaction time (Age × NAcc: β = -0.116, p = .038), whereas evidence for congruent-trial reaction time was weaker (β = -0.073, p = .056). These findings suggest that the association between NAcc iron and cognitive development may be more pronounced under conditions requiring greater inhibitory control.
+
+I suppose one interpretation is that NAcc iron is reflecting processes at different developmental stages.
+
+In younger children: Higher iron is not beneficial yet, and possibly associated with slower responding.
+
+In older children: Higher iron may be associated with more mature circuitry, and faster responding.
+
+CSS also seems to be partially driven by incongruent RT
+
+```{r}
+dat %>%
+  filter(keep170 == TRUE) %>%
+  summarise(min_age = min(age),
+            max_age = max(age))
+```
+

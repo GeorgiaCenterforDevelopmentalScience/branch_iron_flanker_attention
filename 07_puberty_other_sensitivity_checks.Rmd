@@ -1,0 +1,276 @@
+---
+title: "06_puberty_behavioral_outcomes"
+output: html_document
+date: "2026-10-30"
+editor_options: 
+  chunk_output_type: console
+---
+
+Libraries and data
+
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+library(lme4)
+library(lmerTest)
+library(ggeffects)
+library(mgcv)
+library(interactions)
+library(gratia)
+library(tidyverse)
+library(ggdist)
+
+setwd("C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker")
+
+dat <- read.csv("./Data/20261113_dr2star_flanker_bisbas_htks_cbq_bpm.csv", header = TRUE)
+```
+
+
+Cleaning chunk.
+
+Calculates:
+1) Striatum average
+2) Age-residualized scores
+3) Z-scores
+4) Puberty column
+
+```{r Cleaning chunk}
+gam_resid <- function(var, data){
+
+  mod <- gam(
+    as.formula(
+      paste(var, "~ s(age)")
+    ),
+    data = data,
+    method = "REML",
+    na.action = na.exclude
+  )
+
+  as.numeric(scale(resid(mod)))
+}
+
+dat <- dat %>%
+  mutate(
+    striatum_avg = (caudate_avg + putamen_avg + accumbens_avg)/3
+    )
+
+#Calculating striatum avg and Residuals
+dat <- dat %>%
+  mutate(
+    striatum_resid  = gam_resid("striatum_avg", .),
+    accumbens_resid = gam_resid("accumbens_avg", .),
+    putamen_resid   = gam_resid("putamen_avg", .),
+    pallidum_resid  = gam_resid("pallidum_avg", .),
+    caudate_resid   = gam_resid("caudate_avg", .),
+    
+    CSS__resid = gam_resid("CSS", .),
+    AASS_resid = gam_resid("AASS", .),
+    MRTCI_resid = gam_resid("MRTCI", .),
+    MRTICI_resid = gam_resid("MRTICI", .),
+    RTI_resid = gam_resid("RTI", .),
+    BPM_ATT_resid = gam_resid("BPM_ATT",.),
+    BPM_EXT_resid = gam_resid("BPM_EXT",.),
+    BPM_INT_resid = gam_resid("BPM_EXT",.)
+  )
+
+#Z-scoring
+dat <- dat %>%
+  mutate(
+    age_z = as.numeric(scale(age)),
+
+    caudate_avg_z = as.numeric(scale(caudate_avg)),
+    putamen_avg_z = as.numeric(scale(putamen_avg)),
+    pallidum_avg_z = as.numeric(scale(pallidum_avg)),
+    accumbens_avg_z = as.numeric(scale(accumbens_avg)),
+    striatum_avg_z = as.numeric(scale(striatum_avg)),
+
+    CSS_z = as.numeric(scale(CSS)),
+    AASS_z = as.numeric(scale(AASS)),
+    MRTCI_z = as.numeric(scale(MRTCI)),
+    MRTICI_z = as.numeric(scale(MRTICI)),
+    RTI_z = as.numeric(scale(RTI)),
+    BPM_ATT_z = as.numeric(scale(BPM_ATT)),
+    BPM_EXT_z = as.numeric(scale(BPM_EXT)),
+    BPM_INT_z = as.numeric(scale(BPM_INT))
+  )
+
+```
+
+
+Puberty check
+
+
+```{r}
+ggplot(data = dat, aes(x = CSS, y = PDSP)) + geom_point() + geom_smooth(method = "gam")
+
+#Core models
+puberty_mod <- lm(CSS ~ 1 + sex + PDSP + age_z*striatum_resid, data = dat %>% filter(keep170 == TRUE))
+summary(puberty_mod)
+
+puberty_mod <- lm(CSS ~ 1 + sex + PDSP + age_z*accumbens_resid, data = dat %>% filter(keep170 == TRUE))
+summary(puberty_mod)
+
+puberty_mod <- lm(CSS ~ 1 + sex + PDSP + age_z*caudate_resid, data = dat %>% filter(keep170 == TRUE))
+summary(puberty_mod)
+
+puberty_mod <- lm(CSS ~ 1 + sex + PDSP + age_z*putamen_resid, data = dat %>% filter(keep170 == TRUE))
+summary(puberty_mod)
+
+puberty_mod <- lm(MRTCI ~ 1 + sex + PDSP + age_z*accumbens_resid, data = dat %>% filter(keep170 == TRUE))
+summary(puberty_mod)
+
+puberty_mod <- lm(MRTICI ~ 1 + sex + PDSP + age_z*accumbens_resid, data = dat %>% filter(keep170 == TRUE))
+summary(puberty_mod)
+
+
+#Now I'm just curious as to how puberty and age predict iron.
+age_mod <- lm(putamen_avg ~ 1 + sex + age_z, data = dat %>% filter(keep170 == TRUE), na.action = na.exclude)
+summary(age_mod)
+
+puberty_mod <- lm(putamen_avg ~ 1 + sex + PDSP + age_z, data = dat %>% filter(keep170 == TRUE), na.action = na.exclude)
+summary(puberty_mod)
+
+anova(age_mod, puberty_mod)
+
+puberty_mod <- lm(putamen_avg ~ 1 + sex + PDSP * age_z, data = dat %>% filter(keep170 == TRUE))
+summary(puberty_mod)
+```
+
+Add to manuscript...
+
+"Adjustment for pubertal development did not alter the observed age-related associations between striatal measures and flanker performance. Pubertal development was not independently associated with the outcomes after accounting for age and sex."
+
+
+Below is actually testing a specificity hypothesis for NAcc. 
+It does not seem to be the case, more that NAcc has the strongest effect 
+as opposed to being specific.
+
+```{r}
+library(tidyverse)
+
+dat_long <- dat %>%
+  filter(keep170 == TRUE) %>%
+  select(
+    id,
+    CSS,
+    sex,
+    mean_fd,
+    age_z,
+    caudate_resid,
+    putamen_resid,
+    accumbens_resid,
+    BPM_ATT_z
+  ) %>%
+  pivot_longer(
+    cols = c(
+      caudate_resid,
+      putamen_resid,
+      accumbens_resid
+    ),
+    names_to = "ROI",
+    values_to = "iron"
+  ) %>%
+  mutate(
+    ROI = recode(
+      ROI,
+      caudate_resid = "Caudate",
+      putamen_resid = "Putamen",
+      accumbens_resid = "NAcc"
+    ),
+    ROI = factor(
+      ROI,
+      levels = c("Caudate", "Putamen", "NAcc")
+    )
+  )
+
+
+roi_mod <- lm(
+  CSS ~ sex + mean_fd + age_z + iron * ROI,
+  data = dat_long
+)
+
+summary(roi_mod)
+anova(roi_mod)
+plot(ggpredict(roi_mod, terms = c("age_z", "iron", "ROI")))
+
+library(emmeans)
+
+emtrends(
+  roi_mod,
+  pairwise ~ ROI,
+  var = "iron",
+  at = list(age_z = 0)
+)
+
+
+roi_mod <- lm(
+  CSS ~ sex + mean_fd + age_z + iron*ROI*BPM_ATT_z,
+  data = dat_long
+)
+
+summary(roi_mod)
+```
+
+
+NOTE: I have also added mean FD to all models, this is just an additional check.
+The results below are not surprising, older kids moved less, so more retained 
+volumes.
+
+I also need to look at motion.
+
+```{r}
+dat170 <- dat %>%
+  filter(keep170 == TRUE)
+
+summary(dat170$nvol_used)
+
+quantile(
+  dat170$nvol_used,
+  probs = c(.05,.10,.25,.50,.75,.90,.95),
+  na.rm = TRUE
+)
+
+table(dat$keep170)
+table(dat$keep300)
+
+mean(dat$nvol_used[dat$keep170], na.rm = TRUE)
+sd(dat$nvol_used[dat$keep170], na.rm = TRUE)
+
+cor.test(dat$nvol_used, dat$age)
+
+lm(
+  nvol_used ~ age,
+  data = dat
+) |> summary()
+
+
+dat170$pct_retained <- dat170$nvol_used / dat170$nvol_total
+
+summary(dat170$pct_retained)
+
+mean(dat170$nvol_used, na.rm = TRUE)
+sd(dat170$nvol_used, na.rm = TRUE)
+mean(dat170$pct_retained, na.rm = TRUE)
+sd(dat170$pct_retained, na.rm = TRUE)
+
+lm(
+  pct_retained ~ age,
+  data = dat170
+) |> summary()
+
+
+cor.test(dat170$nvol_used,
+         dat170$striatum_resid)
+
+cor.test(dat170$nvol_used,
+        dat170$accumbens_resid)
+
+cor.test(dat170$nvol_used,
+         dat170$caudate_resid)
+
+cor.test(dat170$nvol_used,
+        dat170$putamen_resid)
+```

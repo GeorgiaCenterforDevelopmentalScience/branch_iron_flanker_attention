@@ -1,0 +1,333 @@
+---
+title: "02_maineffect_models"
+output: html_document
+date: "2026-10-09"
+editor_options: 
+  chunk_output_type: console
+---
+
+Libraries and data
+
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+library(lme4)
+library(lmerTest)
+library(ggeffects)
+library(mgcv)
+library(interactions)
+library(gratia)
+library(tidyverse)
+
+setwd("C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker")
+
+dat <- read.csv("./Data/20261113_dr2star_flanker_bisbas_htks_cbq_bpm.csv", header = TRUE)
+```
+
+Cleaning chunk.
+
+Calculates:
+1) Striatum average
+2) Age-residualized scores
+3) Z-scores
+
+```{r Cleaning chunk}
+gam_resid <- function(var, data){
+
+  mod <- gam(
+    as.formula(
+      paste(var, "~ s(age)")
+    ),
+    data = data,
+    method = "REML",
+    na.action = na.exclude
+  )
+
+  as.numeric(scale(resid(mod)))
+}
+
+dat <- dat %>%
+  mutate(
+    striatum_avg = (caudate_avg + putamen_avg + accumbens_avg)/3
+    )
+
+#Calculating striatum avg and Residuals
+dat <- dat %>%
+  mutate(
+    striatum_resid  = gam_resid("striatum_avg", .),
+    accumbens_resid = gam_resid("accumbens_avg", .),
+    putamen_resid   = gam_resid("putamen_avg", .),
+    pallidum_resid  = gam_resid("pallidum_avg", .),
+    caudate_resid   = gam_resid("caudate_avg", .),
+    
+    CSS__resid = gam_resid("CSS", .),
+    AASS_resid = gam_resid("AASS", .),
+    MRTCI_resid = gam_resid("MRTCI", .),
+    MRTICI_resid = gam_resid("MRTICI", .),
+    RTI_resid = gam_resid("RTI", .)
+  )
+
+#Z-scoring
+dat <- dat %>%
+  mutate(
+    age_z = as.numeric(scale(age)),
+
+    caudate_avg_z = as.numeric(scale(caudate_avg)),
+    putamen_avg_z = as.numeric(scale(putamen_avg)),
+    pallidum_avg_z = as.numeric(scale(pallidum_avg)),
+    accumbens_avg_z = as.numeric(scale(accumbens_avg)),
+    striatum_avg_z = as.numeric(scale(striatum_avg)),
+
+    CSS_z = as.numeric(scale(CSS)),
+    AASS_z = as.numeric(scale(AASS)),
+    MRTCI_z = as.numeric(scale(MRTCI)),
+    MRTICI_z = as.numeric(scale(MRTICI)),
+    RTI_z = as.numeric(scale(RTI))
+  )
+```
+
+For main effects, it is fine to calculate across everything.
+
+```{r Main effect function}
+fit_main_effect_model <- function(data,
+                                  outcome,
+                                  roi,
+                                  sample = c("all", "keep170", "keep300")) {
+
+  sample <- match.arg(sample)
+
+  dat <- switch(
+    sample,
+    all     = filter(data, TRUE),
+    keep170 = filter(data, keep170),
+    keep300 = filter(data, keep300)
+  )
+
+  outdir <- file.path(
+    "Results",
+    "main_effects_flanker_outcomes",
+    sample,
+    outcome
+  )
+
+  dir.create(
+    outdir,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+
+  # model
+  form <- as.formula(
+    paste0(
+      outcome,
+      " ~ 1 + sex + mean_fd + age_z + ",
+      roi
+    )
+  )
+
+  mod <- lm(
+    form,
+    data = dat
+  )
+
+  # save model
+  saveRDS(
+    mod,
+    file.path(
+      outdir,
+      paste0(outcome, "_", roi, ".rds")
+    )
+  )
+
+  coefs <- summary(mod)$coefficients
+
+  roi_term <- roi
+
+  sex_row <- grep("^sex", rownames(coefs))
+  fd_row  <- grep("^mean_fd", rownames(coefs))
+
+  # ROI effect plot
+  p <- ggpredict(
+    mod,
+    terms = roi
+  ) %>%
+    plot() +
+    labs(
+      title = paste0(outcome, " ~ ", roi),
+      subtitle = paste0(
+        sample,
+        " (n = ",
+        nobs(mod),
+        ")"
+      )
+    ) +
+    theme_classic()
+
+  ggsave(
+    filename = file.path(
+      outdir,
+      paste0(outcome, "_", roi, ".pdf")
+    ),
+    plot = p,
+    width = 6,
+    height = 4,
+    dpi = 300
+  )
+
+  tibble(
+
+    # metadata
+    sample = sample,
+    outcome = outcome,
+    roi = roi,
+    n = nobs(mod),
+
+    # intercept
+    intercept_b = coefs["(Intercept)", "Estimate"],
+    intercept_SE = coefs["(Intercept)", "Std. Error"],
+    intercept_t = coefs["(Intercept)", "t value"],
+    intercept_p = coefs["(Intercept)", "Pr(>|t|)"],
+
+    # sex
+    sex_b = coefs[sex_row, "Estimate"],
+    sex_SE = coefs[sex_row, "Std. Error"],
+    sex_t = coefs[sex_row, "t value"],
+    sex_p = coefs[sex_row, "Pr(>|t|)"],
+    
+    # motion
+    fd_b = coefs[fd_row, "Estimate"],
+    fd_SE = coefs[fd_row, "Std. Error"],
+    fd_t = coefs[fd_row, "t value"],
+    fd_p = coefs[fd_row, "Pr(>|t|)"],
+
+    # age
+    age_b = coefs["age_z", "Estimate"],
+    age_SE = coefs["age_z", "Std. Error"],
+    age_t = coefs["age_z", "t value"],
+    age_p = coefs["age_z", "Pr(>|t|)"],
+
+    # roi
+    roi_b = coefs[roi_term, "Estimate"],
+    roi_SE = coefs[roi_term, "Std. Error"],
+    roi_t = coefs[roi_term, "t value"],
+    roi_p = coefs[roi_term, "Pr(>|t|)"],
+
+    # model fit
+    r_sq = summary(mod)$r.squared,
+    adj_r_sq = summary(mod)$adj.r.squared,
+    model_F = summary(mod)$fstatistic["value"],
+    model_p = pf(
+      summary(mod)$fstatistic["value"],
+      summary(mod)$fstatistic["numdf"],
+      summary(mod)$fstatistic["dendf"],
+      lower.tail = FALSE
+    )
+  )
+}
+
+
+
+```
+
+```{r Running main effect model}
+#Variable list (change here)
+rois <- c(
+  "caudate_resid",
+  "putamen_resid",
+  "accumbens_resid",
+  "striatum_resid"
+)
+
+flanker_vars <- c(
+  "CSS",
+  "AASS",
+  "MRTCI",
+  "MRTICI",
+  "RTI"
+)
+
+samples <- c(
+  "all",
+  "keep170",
+  "keep300"
+)
+
+
+main_effect_results <- bind_rows(
+
+  lapply(samples, function(s) {
+
+    bind_rows(
+
+      lapply(flanker_vars, function(outcome) {
+
+        bind_rows(
+
+          lapply(rois, function(roi) {
+
+            fit_main_effect_model(
+              data = dat,
+              outcome = outcome,
+              roi = roi,
+              sample = s
+            )
+
+          })
+
+        )
+
+      })
+
+    )
+
+  })
+
+)
+```
+
+FDR correction. Want to be mindful about this....
+
+I SHOULD REVISIT THIS INCASE SOMEONE CARES ABOUT THE MAIN EFFECTS!
+
+I DO NOT!!!
+
+```{r FDR correction}
+#Filter just keep 170
+main_effect_results_keep170 <- main_effect_results %>%
+  filter(sample == "keep170")
+
+
+
+main_effect_results <- main_effect_results %>%
+  #FDR across ROIs within each flanker outcome
+  group_by(sample, outcome) %>%
+  mutate(
+    roi_p_fdr_roi = p.adjust(roi_p, method = "fdr"),
+    age_p_fdr_roi = p.adjust(age_p, method = "fdr"),
+  ) %>%
+  ungroup() %>%
+  #FDR across flanker within each ROI
+  group_by(sample, roi) %>%
+  mutate(
+    roi_p_fdr_flanker = p.adjust(roi_p, method = "fdr"),
+    age_p_fdr_flanker = p.adjust(age_p, method = "fdr"),
+  ) %>%
+  ungroup() %>%
+  #FDR across all 20 tests within each sample
+  group_by(sample) %>%
+  mutate(
+    roi_p_fdr_all20 = p.adjust(roi_p, method = "fdr"),
+    roi_p_fdr_all20 = p.adjust(roi_p, method = "fdr")
+  ) %>%
+  ungroup()
+
+
+write.csv(
+  main_effect_results,
+  "Results/main_effects_flanker_outcomes/main_effects_flanker_outcomes_results.csv",
+  row.names = FALSE
+  )
+```

@@ -1,0 +1,332 @@
+---
+title: "05_descriptives"
+output: html_document
+date: "2026-10-23"
+editor_options: 
+  chunk_output_type: console
+---
+
+
+Libraries and data
+
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+library(lme4)
+library(lmerTest)
+library(ggeffects)
+library(mgcv)
+library(interactions)
+library(gratia)
+library(tidyverse)
+
+setwd("C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker")
+
+dat <- read.csv("./Data/20261113_dr2star_flanker_bisbas_htks_cbq_bpm.csv", header = TRUE)
+
+dem <- read.csv(
+  "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/Data/BRANCH_RACE_ETH_P_Y.csv", 
+  header = TRUE
+  )
+```
+
+Cleaning race/ethnicity data
+
+```{r}
+dem_clean <- dem %>%
+  rename(
+    id = ID
+    ) %>%
+  mutate(
+    id = str_replace(id, 
+                     "^BRCH-", 
+                     "sub-")
+    )
+#Merging with main data
+dat_clean <- dat %>%
+  left_join(
+    dem_clean, 
+    by = c("id")
+    )
+```
+
+
+
+Zero-order correlations and descriptive statistics.
+
+I think the best bet is to show this for the keep170 == TRUE subjects.
+
+
+```{r}
+dat_clean <- dat_clean %>%
+  mutate(
+    striatum_avg = (caudate_avg + putamen_avg + accumbens_avg)/3
+    )
+
+
+corr_vars <- dat_clean %>%
+  filter(keep170 == TRUE) %>%
+  select(
+    age,
+    striatum_avg,
+    caudate_avg,
+    putamen_avg,
+    accumbens_avg,
+    CSS,
+    MRTCI,
+    MRTICI,
+    BPM_ATT,
+    BPM_INT,
+    BPM_EXT,
+    mean_fd
+    )
+
+psych::corr.test(
+corr_vars,
+use = "pairwise",
+method = "pearson",
+adjust = "none"
+)
+
+corr_results <- Hmisc::rcorr(
+  as.matrix(corr_vars),
+  type = "pearson"
+)
+
+corr_results$r
+corr_results$P
+
+psych::describe(corr_vars)
+```
+
+Demographic information
+
+I will just report what Cullin gave to me.
+
+DEM9W1_MS (not relevant as on 20261023: 
+1 = Married
+2 = Widowed
+3 = Divorced
+4 = Separated
+5 = Never
+
+DEM11PW1_EDU:
+1 = Less than 8 years
+2 = 9-12 years, no diploma
+3 = High school/GED
+4 = Some college
+5 = College Degree
+6 = Post-graduate
+
+Sex:
+0 = Male
+1 = Female
+3 = intersex
+
+```{r}
+dat_170_dem <- dat_clean %>%
+  filter(keep170 == TRUE) %>%
+  dplyr::select(
+    id, visit, age, FamID, INCOME, 
+    INCOME_CONT, DEM9PW1_MS, DEM11PW1_EDU, 
+    DEM12PW1, sex, C_RACE, C_ETH
+  )
+
+#Sex
+table(dat_170_dem$sex)
+table(dat_170_dem$sex)/141
+
+#ethnicity
+table(dat_170_dem$C_ETH)
+table(dat_170_dem$C_ETH)/149
+
+#Race
+table(dat_170_dem$C_RACE)
+table(dat_170_dem$C_RACE)/148
+
+#Income
+#Too many bins
+dat_170_dem <- dat_170_dem %>%
+  mutate(
+    income_cat = case_when(
+      INCOME %in% c("$0 - $5,000",
+                    "$5,001 - $10,000",
+                    "$10,001 - $15,000",
+                    "$15,001 - $20,000",
+                    "$20,001 - $25,000") ~ "< $25,000",
+
+      INCOME %in% c("$25,001 - $30,000",
+                    "$30,001 - $35,000",
+                    "$35,001 - $40,000",
+                    "$40,001 - $50,000") ~ "$25,000-$50,000",
+
+      INCOME %in% c("$50,001 - $60,000",
+                    "$60,001 - $70,000",
+                    "$70,001 - $80,000") ~ "$50,001-$80,000",
+
+      INCOME %in% c("$80,001 - $90,000",
+                    "$90,001 - $100,000") ~ "$80,001-$100,000",
+
+      INCOME == "$100,001 or more" ~ "> $100,000",
+
+      TRUE ~ NA_character_
+    )
+  )
+
+table(dat_170_dem$income_cat)
+table(dat_170_dem$income_cat)/143
+
+#Education
+#DEM11PW1_EDU:
+#1 = Less than 8 years
+#2 = 9-12 years, no diploma
+#3 = High school/GED
+#4 = Some college
+#5 = College Degree
+#6 = Post-graduate
+
+dat_170_dem <- dat_170_dem %>%
+  mutate(
+    edu_cat = case_when(
+      DEM11PW1_EDU %in% c(1, 2, 3) ~ "High school or less",
+      DEM11PW1_EDU == 4 ~ "Some college",
+      DEM11PW1_EDU == 5 ~ "College degree",
+      DEM11PW1_EDU == 6 ~ "Postgraduate degree"
+    )
+  )
+
+
+table(dat_170_dem$edu_cat)
+table(dat_170_dem$edu_cat)/130
+```
+
+
+I suppose I should also check on family stuff
+
+```{r}
+length(unique(dat_170_dem$FamID))
+length(unique(dat_170_dem$id))
+
+table(table(dat_170_dem$FamID))
+
+library(lme4)
+library(performance)
+
+m_css  <- lmer(CSS ~ 1 + (1 | FamID),
+               data = dat_clean %>% filter(keep170 == TRUE))
+
+performance::icc(m_css)
+
+m_css  <- lmer(accumbens_avg ~ 1 + (1 | FamID),
+               data = dat_clean %>% filter(keep170 == TRUE))
+
+performance::icc(m_css)
+
+library(lme4)
+
+m_lm <- lm(
+  CSS ~ sex + age * accumbens_avg,
+  data = dat %>% filter(keep170 == TRUE)
+)
+summary(m_lm)
+
+m_lmer <- lmer(
+  CSS ~ sex + age * accumbens_avg +
+    (1 | FamID),
+  data = dat %>% filter(keep170 == TRUE)
+)
+summary(m_lmer)
+plot(ggpredict(m_lmer, terms = c("age", "accumbens_avg")))
+#Looks similar enough to not care much
+
+m_lmer <- lmer(
+  CSS ~ sex + age * striatum_avg +
+    (1 | FamID),
+  data = dat_clean %>% filter(keep170 == TRUE)
+)
+summary(m_lmer)
+plot(ggpredict(m_lmer, terms = c("age", "striatum_avg")))
+```
+
+I'm not too worried about above.
+
+
+Curious, let's also look at motion using dat clean.
+
+```{r}
+dat_clean <- dat_clean %>%
+  mutate(pct_used = nvol_used / nvol_total * 100)
+
+#Age
+cor.test(dat_clean$pct_used, dat_clean$age)
+
+ggplot(dat_clean, aes(x = age, y = pct_used)) +
+  geom_point() +
+  geom_smooth(method = "gam")
+
+#Sex
+t.test(pct_used ~ sex, data = dat_clean)
+
+#Education and income
+dat_clean <- dat_clean %>%
+  mutate(
+    income_cat = case_when(
+      INCOME %in% c("$0 - $5,000",
+                    "$5,001 - $10,000",
+                    "$10,001 - $15,000",
+                    "$15,001 - $20,000",
+                    "$20,001 - $25,000") ~ "< $25,000",
+
+      INCOME %in% c("$25,001 - $30,000",
+                    "$30,001 - $35,000",
+                    "$35,001 - $40,000",
+                    "$40,001 - $50,000") ~ "$25,000-$50,000",
+
+      INCOME %in% c("$50,001 - $60,000",
+                    "$60,001 - $70,000",
+                    "$70,001 - $80,000") ~ "$50,001-$80,000",
+
+      INCOME %in% c("$80,001 - $90,000",
+                    "$90,001 - $100,000") ~ "$80,001-$100,000",
+
+      INCOME == "$100,001 or more" ~ "> $100,000",
+
+      TRUE ~ NA_character_
+    )
+  )
+dat_clean <- dat_clean %>%
+  mutate(
+    edu_cat = case_when(
+      DEM11PW1_EDU %in% c(1, 2, 3) ~ "High school or less",
+      DEM11PW1_EDU == 4 ~ "Some college",
+      DEM11PW1_EDU == 5 ~ "College degree",
+      DEM11PW1_EDU == 6 ~ "Postgraduate degree"
+    )
+  )
+
+anova(lm(pct_used ~ edu_cat, data = dat_clean))
+
+
+anova(lm(pct_used ~ income_cat, data = dat_clean))
+
+dat_clean %>%
+  group_by(edu_cat) %>%
+  summarize(
+    n = n(),
+    mean_pct = mean(pct_used, na.rm = TRUE),
+    sd_pct = sd(pct_used, na.rm = TRUE)
+  )
+
+dat_clean %>%
+  group_by(income_cat) %>%
+  summarize(
+    n = n(),
+    mean_pct = mean(pct_used, na.rm = TRUE),
+    sd_pct = sd(pct_used, na.rm = TRUE)
+  )
+#Meh. Not as bad as I would think.
+```
+

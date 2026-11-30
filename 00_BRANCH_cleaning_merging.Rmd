@@ -1,0 +1,334 @@
+---
+title: "BRANCH_cleaning_merging"
+output: html_document
+date: "2026-10-08"
+editor_options: 
+  chunk_output_type: console
+---
+
+Data and libraries
+
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+library(lme4)
+library(lmerTest)
+library(ggeffects)
+library(mgcv)
+library(interactions)
+library(gratia)
+library(tidyverse)
+
+setwd("C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH")
+
+#iron
+dr2star <- read.csv("./Data/dr2_HO_summary_fullsample.csv")
+motion <- read.csv("./Data/mean_fd_by_run.csv", header = TRUE)
+
+#dem
+dem <- read.csv("./Data/BRANCH_demos.csv", header = TRUE)
+branch_age <- read.csv("./Data/MRI_childage.csv", header = TRUE)
+
+#surveys
+pds <- read.csv("./Data/BRANCH_PDS_P_Y_W1W2.csv", header = TRUE)
+bisbas <- read.csv("./Data/BRANCH_BB_P_Y_W1W2.csv", header = TRUE)
+cbq <- read.csv("./Data/BRANCH_CBQ_P_Y_W1W2.csv", header = TRUE)
+bpm <- read.csv("./Data/BRANCH_bpm_long.csv", header = TRUE)
+
+#Cog Tasks
+htks <- read.csv("./Data/BRANCH_HTKS_R_Y_W1W2.csv", header = TRUE)
+flanker <- read.csv("./Data/dat_flanker_2026.07.06.csv", header = TRUE)
+```
+
+
+# Cleaning
+
+Ignoring puberty as per tradition.
+
+## Data
+dr2star: Tissue iron measures (20261009)
+dem: Demographic information (20261009)
+Age: Decimal age (20261009)
+pds: Pubertal Development Scale (NOT CLEAN)
+bisbas: BIS/BAS (20261009)
+htks: Head, toes, knees, shoulders task (20261009)
+flanker: NIH Toolbox Flanker Task (20261009)
+CBQ: Child behavior questionairre (20261016)
+
+
+```{r}
+#iron
+dr2star <- dr2star %>%
+  mutate(
+    id = str_extract(subid, "sub-[0-9]+"),
+    visit = str_extract(subid, "ses-[0-9]+"),
+    keep170 = nvol_used >= 170,
+    keep300 = nvol_used >= 300) %>%
+  dplyr::select(
+    id,
+    visit,
+    everything(),
+    -file,
+    -subid)
+
+#Motion
+motion_mean <- motion %>%
+  group_by(ID, session) %>%
+  rename(visit = session,
+         id = ID) %>%
+  summarise(
+    mean_fd = mean(mean_fd, na.rm = TRUE),
+    n_runs = n(),
+    .groups = "drop"
+  )
+
+head(motion_mean)
+
+#dem
+branch_age_long <- branch_age %>%
+  dplyr::select(ID, AGE_W1, AGE_W2) %>%
+  pivot_longer(
+    cols = starts_with("AGE_W"),
+    names_to = "visit",
+    values_to = "age"
+    ) %>%
+  rename(
+    id = ID,
+  ) %>%
+  mutate(
+    visit = recode(
+      visit,
+      AGE_W1 = "ses-01",
+      AGE_W2 = "ses-02"
+      ),
+    id = str_replace(id,
+                     "^BRCH-",
+                     "sub-")
+    ) %>%
+arrange(id, visit)
+
+
+dem <- dem %>%
+  dplyr::select(-c(PDSPW1_M, PDSPW1_F)) %>%
+  rename(id = ID,
+         age_whole = DEMC3PW1,
+         sex = DEMC1PW1) %>%
+  mutate(
+    id = str_replace(id, 
+                     "^BRCH-", 
+                     "sub-")
+  )
+
+
+#Puberty
+pds_long <- pds %>%
+  mutate(
+    PDSP_W1 = coalesce(PDSPW1_M, PDSPW1_F),
+    PDSP_W2 = coalesce(PDSPW2_M, PDSPW2_F)
+  ) %>%
+  dplyr::select(
+    ID,
+    "PDSP_W1", "PDSP_W2"
+  ) %>%
+  pivot_longer(
+    cols = -ID,
+    names_to = c(".value", "visit"),
+    names_pattern = "^(PDSP)_(W[12])$"
+  ) %>%
+  rename(
+    id = ID
+  ) %>%
+  mutate(
+    visit = if_else(visit == "W1", "ses-01", "ses-02"),
+    id = str_replace(id, 
+                     "^BRCH-", 
+                     "sub-")
+  )
+
+
+#Surveys
+bisbas_long <- bisbas %>% 
+  dplyr::select(
+    ID,BBPW1_I, BBPW1_ARR, BBPW1_AD, BBPW1_AFS,
+    BBPW2_I, BBPW2_ARR, BBPW2_AD, BBPW2_AFS
+    ) %>%
+  pivot_longer(
+    cols = -ID,
+    names_to = c("visit", ".value"),
+    names_pattern = "BBPW([12])_(.*)"
+    ) %>%
+  mutate(
+    visit = recode(visit, `1` = "ses-01", `2` = "ses-02"),
+    id = str_replace(ID,
+                     "^BRCH-",
+                     "sub-")
+    ) %>%
+  rename(
+    bis = I,
+    bas_reward = ARR,
+    bas_drive = AD,
+    bas_funseeking = AFS,
+) %>%
+  dplyr::select(-ID)
+
+
+#task
+htks_long <- htks %>%
+  dplyr::select(
+    ID,
+    HTKS1Score, HTKS2Score, HTKS3Score,
+    HTKSSectionsComplete, HTKSTotalScore,
+    HTKS1ScoreW2, HTKS2ScoreW2, HTKS3ScoreW2,
+    HTKSSectionsCompleteW2, HTKSTotalScoreW2
+  ) %>%
+  pivot_longer(
+    cols = -ID,
+    names_to = c(".value", "visit"),
+    names_pattern = "^(HTKS.*?)(W2)?$"
+  ) %>%
+  rename(
+    id = ID
+  ) %>%
+  mutate(
+    visit = if_else(visit == "", "ses-01", "ses-02"),
+    id = str_replace(id, 
+                     "^BRCH-", 
+                     "sub-")
+  )
+
+
+#20261009 FLANKER sub-008 has two different wave 1 entries. Seems like an error.
+#For now, I will assign W1 second entry (sub-008-24) to w2 manually.
+flanker %>% 
+  filter(ID == "BRCH-008")
+
+
+flanker_fix <- flanker
+
+w1_row <- which(flanker_fix$BRANCH_ID == "BRCH-008-23")
+w2_row <- which(flanker_fix$BRANCH_ID == "BRCH-008-24")
+
+# copy ALL W1 variables from second record into W2 variables of first
+names_w1 <- grep("_W1$", names(flanker_fix), value = TRUE)
+
+for(x in names_w1) {
+
+  x_w2 <- sub("_W1$", "_W2", x)
+
+  if(x_w2 %in% names(flanker_fix)) {
+    flanker_fix[w1_row, x_w2] <- flanker_fix[w2_row, x]
+  }
+}
+
+# remove duplicated record
+flanker_fix <- flanker_fix[-w2_row, ]
+
+#flanker
+flanker_long <- bind_rows(
+  flanker_fix %>%
+    transmute(
+      ID,
+      visit = "ses-01",
+      CSS = CSS_W1,
+      AASS = AASS_W1,
+      CE = CE_W1,
+      OE = OE_W1,
+      MRTCI = MRTCI_W1,
+      MRTICI = MRTICI_W1,
+      RTI = RTI_W1
+    ),
+  flanker_fix %>%
+    transmute(
+      ID,
+      visit = "ses-02",
+      CSS = CSS_W2,
+      AASS = AASS_W2,
+      CE = CE_W2,
+      OE = OE_W2,
+      MRTCI = MRTCI_W2,
+      MRTICI = MRTICI_W2,
+      RTI = RTI_W2
+    )
+  )  %>%
+    rename(
+    id = ID
+  ) %>%
+  mutate(
+    id = str_replace(id, 
+                     "^BRCH-", 
+                     "sub-")
+  ) %>%
+  arrange(id, visit)
+
+#CBQ
+#NOt using attention focusing (CBQPW#_Att). Not correct items to calculate
+cbq_long <- cbq %>%
+  dplyr::select(
+    ID,
+    #Wave 1
+    "CBQPW1_Ang", "CBQPW1_App", "CBQPW1_Att", "CBQPW1_Soo", 
+    "CBQPW1_HIP", "CBQPW1_Inh", "CBQPW1_LIP", "CBQPW1_Sad",
+    #Wave 2
+    "CBQPW2_Ang", "CBQPW2_App", "CBQPW2_Att", "CBQPW2_Soo", 
+    "CBQPW2_HIP", "CBQPW2_Inh", "CBQPW2_LIP", "CBQPW2_Sad"
+    ) %>%
+  pivot_longer(
+    cols = -ID,
+    names_to = c("visit", ".value"),
+    names_pattern = "^CBQP(W[12])_(.*)$"
+  ) %>%
+  rename(
+    id = ID
+  ) %>%
+  mutate(
+    visit = recode(visit, W1 = "ses-01", W2 = "ses-02"),
+    id = str_replace(id, 
+                     "^BRCH-", 
+                     "sub-")
+  )
+```
+
+
+# Merging chunk
+
+PLEASE UPDATE DATES AND NOTE WHERE THINGS CHANGE IF YOU ADD MORE DATA!
+
+```{r}
+dat <- dr2star %>%
+  left_join(branch_age_long, by = c("id", "visit")) %>%
+  left_join(dem,             by = "id") %>%
+  left_join(bisbas_long,     by = c("id", "visit")) %>%
+  left_join(htks_long,       by = c("id", "visit")) %>%
+  left_join(flanker_long,    by = c("id", "visit")) %>%
+  left_join(cbq_long,        by = c("id", "visit")) %>%
+  left_join(pds_long,        by = c("id", "visit")) %>%
+  left_join(bpm,             by = c("id", "visit")) %>%
+  left_join(motion_mean,     by = c("id", "visit"))
+
+
+#THIS CODE IS IMPORTANT!
+#I AM REMOVING SUBJECTS WHO HAVE TWO VISITS!
+#IF ses-01 and no ses-02, retain
+#IF ses-02 and no ses-01, retain
+#IF BOTH, retain ses-01
+#20261015 I count 6 subjects with
+dat_unique <- dat %>%
+  group_by(id) %>%
+  arrange(id, visit) %>%
+  filter(
+    if (all(c("ses-01", "ses-02") %in% visit)) {
+      visit == "ses-01"
+    } else {
+      TRUE
+    }
+  ) %>%
+  ungroup()
+
+write.csv(dat_unique, 
+          file = 
+            "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/Data/20261113_dr2star_flanker_bisbas_htks_cbq_bpm.csv", 
+          row.names = FALSE)
+```

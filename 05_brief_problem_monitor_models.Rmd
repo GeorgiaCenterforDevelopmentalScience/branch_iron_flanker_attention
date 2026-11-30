@@ -1,0 +1,1000 @@
+---
+title: "05_brief_problem_monitor_models"
+output: html_document
+date: "2026-11-16"
+editor_options: 
+  chunk_output_type: console
+---
+
+
+Libraries and data
+
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+library(lme4)
+library(lmerTest)
+library(ggeffects)
+library(mgcv)
+library(interactions)
+library(gratia)
+library(tidyverse)
+library(ggdist)
+
+setwd("C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker")
+
+dat <- read.csv("./Data/20261113_dr2star_flanker_bisbas_htks_cbq_bpm.csv", header = TRUE)
+```
+
+
+Cleaning chunk.
+
+Calculates:
+1) Striatum average
+2) Age-residualized scores
+3) Z-scores
+4) Puberty column
+
+```{r Cleaning chunk}
+gam_resid <- function(var, data){
+
+  mod <- gam(
+    as.formula(
+      paste(var, "~ s(age)")
+    ),
+    data = data,
+    method = "REML",
+    na.action = na.exclude
+  )
+
+  as.numeric(scale(resid(mod)))
+}
+
+dat <- dat %>%
+  mutate(
+    striatum_avg = (caudate_avg + putamen_avg + accumbens_avg)/3
+    )
+
+#Calculating striatum avg and Residuals
+dat <- dat %>%
+  mutate(
+    striatum_resid  = gam_resid("striatum_avg", .),
+    accumbens_resid = gam_resid("accumbens_avg", .),
+    putamen_resid   = gam_resid("putamen_avg", .),
+    pallidum_resid  = gam_resid("pallidum_avg", .),
+    caudate_resid   = gam_resid("caudate_avg", .),
+    
+    CSS__resid = gam_resid("CSS", .),
+    AASS_resid = gam_resid("AASS", .),
+    MRTCI_resid = gam_resid("MRTCI", .),
+    MRTICI_resid = gam_resid("MRTICI", .),
+    RTI_resid = gam_resid("RTI", .),
+    BPM_ATT_resid = gam_resid("BPM_ATT",.),
+    BPM_EXT_resid = gam_resid("BPM_EXT",.),
+    BPM_INT_resid = gam_resid("BPM_EXT",.)
+  )
+
+#Z-scoring
+dat <- dat %>%
+  mutate(
+    age_z = as.numeric(scale(age)),
+
+    caudate_avg_z = as.numeric(scale(caudate_avg)),
+    putamen_avg_z = as.numeric(scale(putamen_avg)),
+    pallidum_avg_z = as.numeric(scale(pallidum_avg)),
+    accumbens_avg_z = as.numeric(scale(accumbens_avg)),
+    striatum_avg_z = as.numeric(scale(striatum_avg)),
+
+    CSS_z = as.numeric(scale(CSS)),
+    AASS_z = as.numeric(scale(AASS)),
+    MRTCI_z = as.numeric(scale(MRTCI)),
+    MRTICI_z = as.numeric(scale(MRTICI)),
+    RTI_z = as.numeric(scale(RTI)),
+    BPM_ATT_z = as.numeric(scale(BPM_ATT)),
+    BPM_EXT_z = as.numeric(scale(BPM_EXT)),
+    BPM_INT_z = as.numeric(scale(BPM_INT))
+  )
+
+```
+
+I will also note that keep 300 also works.
+
+```{r}
+#This one makes the most sense so far... and matches the format of my other models.
+att_mod <- lm(CSS ~ 1 + sex + mean_fd + age_z + accumbens_resid*BPM_ATT_z, data = dat %>%
+           filter(keep170 == TRUE))
+summary(att_mod)
+
+
+eta_squared(att_mod, partial = TRUE)
+eta_squared(att_mod, 
+            partial = TRUE,
+            ci = 0.95,
+            alternative = "two.sided")
+
+#r2_semipartial(CSS_int)
+
+a<-sim_slopes(
+  att_mod,
+  pred = "BPM_ATT_z",
+  modx = "accumbens_resid"
+)
+
+#I like the symptoms on y here. Will have to back transform I think...
+plot(ggpredict(att_mod, terms = c("BPM_ATT_z","accumbens_resid")), show_data = TRUE)
+johnson_neyman(att_mod, pred = "accumbens_resid", modx = "BPM_ATT_z")
+
+#This one makes the most sense so far... and matches the format of my other models.
+int_mod <- lm(CSS ~ 1 + sex + mean_fd + age_z + accumbens_resid*BPM_INT_z , data = dat %>%
+           filter(keep170 == TRUE))
+summary(int_mod)
+
+plot(ggpredict(int_mod, terms = c("BPM_INT_z","accumbens_resid")), show_data = TRUE)
+johnson_neyman(int_mod, pred = "accumbens_resid", modx = "BPM_INT_z")
+
+eta_squared(int_mod, partial = TRUE)
+#r2_semipartial(CSS_int)
+
+a <-sim_slopes(
+  int_mod,
+  pred = "BPM_INT_z",
+  modx = "accumbens_resid"
+)
+
+
+
+#This one makes the most sense so far... and matches the format of my other models.
+ext_mod <- lm(CSS ~ 1 + sex + mean_fd + age_z + accumbens_resid*BPM_EXT_z, data = dat %>%
+           filter(keep170 == TRUE))
+summary(ext_mod)
+
+plot(ggpredict(ext_mod, terms = c("BPM_EXT_z","accumbens_resid")), show_data = TRUE)
+johnson_neyman(ext_mod, pred = "accumbens_resid", modx = "BPM_EXT_z")
+
+
+#Getting fdr values for the three interactions.
+p.adjust(c(0.0124,0.8209,0.473), method = "fdr")
+
+
+#Curiuos to see how many subject this is in this case.
+dat_jn <- dat %>%
+  filter(keep170 == TRUE) %>%
+  mutate(
+    JN_group = case_when(
+      BPM_ATT_z <= 0.25 ~ "Not Sig region",
+      BPM_ATT_z > 0.25 ~ "Sig region",
+      TRUE ~ "Inside JN"
+    )
+  )
+
+table(dat_jn$JN_group)
+
+dat %>%
+  filter(keep170 == TRUE) %>%
+  summarise(
+    N = sum(!is.na(BPM_ATT_z)),
+    Above_JN = sum(BPM_ATT_z > 0.25, na.rm = TRUE),
+    Below_JN = sum(BPM_ATT_z <= 0.25, na.rm = TRUE),
+    Pct_Above = round(100 * Above_JN / N, 1),
+    Pct_Below = round(100 * Below_JN / N, 1)
+  )
+
+#Nice so 52 people (35% of the sample fell within this range).
+
+```
+
+Other models.
+
+```{r}
+#Also works, not including for now.
+att_mod_striatum <- lm(CSS ~ 1 + sex + mean_fd + age_z + striatum_resid*BPM_ATT_z, data = dat %>%
+           filter(keep170 == TRUE))
+summary(att_mod_striatum)
+
+
+#THree way interaction
+t <- lm(CSS ~ 1 + sex + mean_fd + age_z*accumbens_resid*BPM_ATT_z , data = dat %>%
+           filter(keep170 == TRUE))
+summary(t)
+plot(ggpredict(t, terms = c("accumbens_resid", "BPM_ATT_z")), show_data = TRUE)
+
+
+#Gam just to f around
+#Minimal gains here.
+t <- gam(CSS ~ 1 + sex + mean_fd + s(age_z) + 
+           s(accumbens_resid) + s(BPM_INT_z) +
+           ti(accumbens_resid, BPM_INT_z), data = dat %>%
+           filter(keep170 == TRUE))
+summary(t)
+
+draw(t)
+```
+
+So, people with higher attention problems, 
+with lower iron than same ages peers, have worse flanker performance.
+
+Children with more iron than same-aged peers maintained good flanker performance even as attention problems increased.
+More attention problems are associated with worse Flanker performance.
+
+Attentional symptoms are linked to poorer Flanker performance primarily among chldren with relativelyt lower age-adjusted iron.
+
+SO one interpretation is that attention problems are associated with worse flanker performance, BUT,,
+higher accumbens iron appears to buffer that relationship!!!
+
+
+Accumbens tissue iron moderated the association between attentional symptoms and Flanker performance. Among children with relatively lower age-adjusted accumbens iron, higher levels of attentional difficulties were associated with poorer task performance. In contrast, this association was attenuated among children with relatively higher accumbens iron levels, suggesting that striatal iron status may modulate the relationship between behavioral symptoms and executive functioning.
+
+You could also then reasonable ask whether this was different for RTI and RTICI
+
+```{r}
+att_con <- lm(MRTCI ~ 1 + sex + mean_fd + age_z + accumbens_resid*BPM_ATT_z, data = dat %>%
+           filter(keep170 == TRUE))
+summary(att_con)
+
+#plot(ggpredict(att_con, terms = c("BPM_ATT_z","accumbens_resid")), show_data = TRUE)
+johnson_neyman(att_con, pred = "accumbens_resid", modx = "BPM_ATT_z")
+
+eta_squared(att_con, partial = TRUE)
+#r2_semipartial(CSS_int)
+
+a <- sim_slopes(
+  att_con,
+  pred = "BPM_ATT_z",
+  modx = "accumbens_resid"
+)
+
+att_incon <- lm(MRTICI ~ 1 + sex + mean_fd + age_z + accumbens_resid*BPM_ATT_z, data = dat %>%
+           filter(keep170 == TRUE))
+summary(att_incon)
+
+#plot(ggpredict(att_incon, terms = c("BPM_ATT_z","accumbens_resid")), show_data = TRUE)
+johnson_neyman(att_incon, pred = "accumbens_resid", modx = "BPM_ATT_z")
+
+eta_squared(att_incon, partial = TRUE)
+eta_squared(att_incon, 
+            partial = TRUE,
+            ci = 0.95,
+            alternative = "two.sided")
+
+#r2_semipartial(CSS_int)
+
+sim_slopes(
+  att_incon,
+  pred = "BPM_ATT_z",
+  modx = "accumbens_resid"
+)
+
+p.adjust(c(0.00963,0.019191), method = "fdr")
+
+
+#Curiuos to see how many subject this is in this case.
+#Congruent
+dat %>%
+  filter(
+    keep170 == TRUE,
+    !is.na(BPM_ATT_z),
+    !is.na(MRTCI),
+    !is.na(accumbens_resid)
+  ) %>%
+  summarise(
+    N = n(),
+    Below_JN = sum(BPM_ATT_z < -0.71),
+    Inside_JN = sum(BPM_ATT_z >= -0.71 & BPM_ATT_z <= 1.35),
+    Above_JN = sum(BPM_ATT_z > 1.35),
+    Pct_Below = round(100 * Below_JN / N, 1),
+    Pct_Inside = round(100 * Inside_JN / N, 1),
+    Pct_Above = round(100 * Above_JN / N, 1)
+  )
+
+#Incongruent
+dat %>%
+  filter(
+    keep170 == TRUE,
+    !is.na(BPM_ATT_z),
+    !is.na(MRTICI),
+    !is.na(accumbens_resid)
+  ) %>%
+  summarise(
+    N = n(),
+    Below_JN = sum(BPM_ATT_z < -0.77),
+    Inside_JN = sum(BPM_ATT_z >= -0.77 & BPM_ATT_z <= 2.16),
+    Above_JN = sum(BPM_ATT_z > 2.16),
+    Pct_Below = round(100 * Below_JN / N, 1),
+    Pct_Inside = round(100 * Inside_JN / N, 1),
+    Pct_Above = round(100 * Above_JN / N, 1)
+  )
+```
+
+SO it seem to influence overall response speed and not the condition.
+
+This is not needed, but exists.
+
+```{r}
+t <- lm(RTI ~ 1 + sex + mean_fd + age + accumbens_resid* BPM_ATT , data = dat %>%
+           filter(keep170 == TRUE))
+summary(t)
+
+plot(ggpredict(t, terms = c("BPM_ATT","accumbens_resid")), show_data = TRUE)
+johnson_neyman(t, pred = "accumbens_resid", modx = "BPM_ATT")
+```
+
+So the interaction is driven by generalized processing speed rather than conflict=specific executive control.
+
+Children with lower iron have...
+So more attention problems = slower rt overall!
+
+And children with high accumbens....
+attention provlems = much weaker relationship to response speed.
+
+
+Plots
+
+att_mod
+
+```{r}
+att_mod <- lm(CSS ~ 1 + sex + mean_fd + age_z + accumbens_resid*BPM_ATT_z, data = dat %>%
+           filter(keep170 == TRUE))
+summary(att_mod)
+
+pred_nacc <- ggpredict(att_mod,
+                       terms = c("BPM_ATT_z [-1.03:2.62 by=.05]", 
+                                 "accumbens_resid [-1,0,1]"))
+
+# Convert back to raw BPM scores if desired
+bpm_mean <- mean(dat$BPM_ATT[dat$keep170 == TRUE], na.rm = TRUE)
+
+bpm_sd <- sd(dat$BPM_ATT[dat$keep170 == TRUE], na.rm = TRUE)
+
+pred_nacc$BPM_ATT <- pred_nacc$x * bpm_sd + bpm_mean
+
+pred_nacc$Iron <- factor(
+  pred_nacc$group,
+  levels = c("-1", "0", "1"),
+  labels = c("Low NAcc Iron (-1 SD)", "Mean NAcc Iron", "High NAcc Iron (+1 SD)")
+)
+
+CSS_nacc_int_plot <- ggplot(pred_nacc, aes(
+  x = BPM_ATT,
+  y = predicted,
+  color = Iron,
+  fill = Iron
+)) +
+  geom_point(
+    data = dat %>% filter(keep170 == TRUE),
+    inherit.aes = FALSE,
+    aes(x = BPM_ATT, y = CSS),
+    colour = "black",
+    alpha = 0.25,
+    size = 0.5
+  ) +
+  geom_ribbon(aes(ymin = conf.low, ymax = conf.high),
+              alpha = .3,
+              color = NA) +
+  geom_line(linewidth = .5) +
+  labs(x = "BPM Attention Problems",
+       y = "Change Sensitive Score",
+       color = NULL,
+       fill = NULL) +
+  scale_color_manual(values = c("#F3C75F", "#E69F00", "#A65D00")) +
+  scale_fill_manual(values = c("#F3C75F", "#E69F00", "#A65D00")) +
+  theme_classic() +
+  theme(
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.text = element_text(size = 5),
+    legend.position = "none"
+  )
+
+CSS_nacc_int_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 4/CSS_nacc_ATT_int.pdf",
+  plot = CSS_nacc_int_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+  )
+```
+
+
+```{r}
+# Refit using BPM attention rather than age
+CSS_int_nacc <- lm(
+  CSS ~ sex + mean_fd + age_z + accumbens_resid * BPM_ATT_z,
+  data = dat %>% filter(keep170 == TRUE),
+  na.action = na.exclude
+)
+
+summary(CSS_int_nacc)
+
+# Johnson-Neyman analysis in BPM_ATT_z units
+jn_css <- johnson_neyman(
+  CSS_int_nacc,
+  pred = "accumbens_resid",
+  modx = "BPM_ATT_z"
+)
+
+# View interval
+jn_css
+
+jn_css_plot <- jn_css$plot
+
+# Main effect curve
+jn_css_plot$layers[[1]]$aes_params$colour <- "black"
+jn_css_plot$layers[[1]]$aes_params$linewidth <- 0.5
+
+# Confidence limit curves
+jn_css_plot$layers[[2]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[2]]$aes_params$linewidth <- 0.5
+
+jn_css_plot$layers[[3]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Horizontal zero line
+jn_css_plot$layers[[7]]$aes_params$colour <- "grey50"
+jn_css_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Johnson-Neyman cutoff line
+jn_css_plot$layers[[9]]$aes_params$colour <- "black"
+jn_css_plot$layers[[9]]$aes_params$linetype <- "dashed"
+jn_css_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+jn_css_plot$layers[[10]]$aes_params$colour <- "black"
+jn_css_plot$layers[[9]]$aes_params$linetype <- "dashed"
+jn_css_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+# Range of observed data
+jn_css_plot$layers[[8]]$aes_params$linewidth <- 0.7
+
+# Publication-style plot
+jn_css_plot <- jn_css_plot +
+  theme_classic() +
+  labs(
+    x = "BPM Attention Symptoms (z-scored)",
+    y = "Slope of NAcc Iron on CSS"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "#A65D00", # non-significant
+      "#F3C75F"  # significant
+    )
+  ) +
+  theme(
+    plot.title = element_blank(),
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.position = "none"
+  )
+
+jn_css_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 4/jn_css_nacc_ATT_plot.pdf",
+  plot = jn_css_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+)
+```
+
+
+Congruent
+
+```{r}
+att_mod_ci <- lm(
+  MRTCI ~ 1 + sex + mean_fd + age_z + accumbens_resid*BPM_ATT_z,
+  data = dat %>% filter(keep170 == TRUE)
+)
+
+summary(att_mod_ci)
+
+pred_nacc_ci <- ggpredict(
+  att_mod_ci,
+  terms = c(
+    "BPM_ATT_z [-1.03:2.62 by=.05]",
+    "accumbens_resid [-1,0,1]"
+  )
+)
+
+bpm_mean <- mean(dat$BPM_ATT[dat$keep170 == TRUE], na.rm = TRUE)
+bpm_sd <- sd(dat$BPM_ATT[dat$keep170 == TRUE], na.rm = TRUE)
+
+pred_nacc_ci$BPM_ATT <- pred_nacc_ci$x * bpm_sd + bpm_mean
+
+pred_nacc_ci$Iron <- factor(
+  pred_nacc_ci$group,
+  levels = c("-1", "0", "1"),
+  labels = c(
+    "Low NAcc Iron (-1 SD)",
+    "Mean NAcc Iron",
+    "High NAcc Iron (+1 SD)"
+  )
+)
+
+MRTCI_nacc_int_plot <- ggplot(
+  pred_nacc_ci,
+  aes(
+    x = BPM_ATT,
+    y = predicted,
+    color = Iron,
+    fill = Iron
+  )
+) +
+  geom_point(
+    data = dat %>% filter(keep170 == TRUE),
+    inherit.aes = FALSE,
+    aes(
+      x = BPM_ATT,
+      y = MRTCI
+    ),
+    colour = "black",
+    alpha = 0.25,
+    size = 0.5
+  ) +
+  geom_ribbon(
+    aes(ymin = conf.low, ymax = conf.high),
+    alpha = .3,
+    color = NA
+  ) +
+  geom_line(linewidth = .5) +
+  labs(
+    x = "BPM Attention Problems",
+    y = "Median RT (Congruent Trials)",
+    color = NULL,
+    fill = NULL
+  ) +
+  scale_color_manual(values = c("#F3C75F", "#E69F00", "#A65D00")) +
+  scale_fill_manual(values = c("#F3C75F", "#E69F00", "#A65D00")) +
+  theme_classic() +
+  theme(
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.text = element_text(size = 5),
+    legend.position = "none"
+  )
+
+MRTCI_nacc_int_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 4/MRTCI_nacc_ATT_int.pdf",
+  plot = MRTCI_nacc_int_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+  )
+
+#Incongruent
+att_mod_ici <- lm(
+  MRTICI ~ 1 + sex + mean_fd + age_z + accumbens_resid*BPM_ATT_z,
+  data = dat %>% filter(keep170 == TRUE)
+)
+
+summary(att_mod_ici)
+
+pred_nacc_ici <- ggpredict(
+  att_mod_ici,
+  terms = c(
+    "BPM_ATT_z [-1.03:2.62 by=.05]",
+    "accumbens_resid [-1,0,1]"
+  )
+)
+
+pred_nacc_ici$BPM_ATT <- pred_nacc_ici$x * bpm_sd + bpm_mean
+
+pred_nacc_ici$Iron <- factor(
+  pred_nacc_ici$group,
+  levels = c("-1", "0", "1"),
+  labels = c(
+    "Low NAcc Iron (-1 SD)",
+    "Mean NAcc Iron",
+    "High NAcc Iron (+1 SD)"
+  )
+)
+
+MRTICI_nacc_int_plot <- ggplot(
+  pred_nacc_ici,
+  aes(
+    x = BPM_ATT,
+    y = predicted,
+    color = Iron,
+    fill = Iron
+  )
+) +
+  geom_point(
+    data = dat %>% filter(keep170 == TRUE),
+    inherit.aes = FALSE,
+    aes(
+      x = BPM_ATT,
+      y = MRTICI
+    ),
+    colour = "black",
+    alpha = 0.25,
+    size = 0.5
+  ) +
+  geom_ribbon(
+    aes(ymin = conf.low, ymax = conf.high),
+    alpha = .3,
+    color = NA
+  ) +
+  geom_line(linewidth = .5) +
+  labs(
+    x = "BPM Attention Problems",
+    y = "Median RT (Incongruent Trials)",
+    color = NULL,
+    fill = NULL
+  ) +
+  scale_color_manual(values = c("#F3C75F", "#E69F00", "#A65D00")) +
+  scale_fill_manual(values = c("#F3C75F", "#E69F00", "#A65D00")) +
+  theme_classic() +
+  theme(
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.text = element_text(size = 5),
+    legend.position = "none"
+  )
+
+MRTICI_nacc_int_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 4/MRTICI_nacc_ATT_int.pdf",
+  plot = MRTICI_nacc_int_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+  )
+
+
+```
+
+JNs on RTs
+
+```{r}
+# Refit using BPM attention rather than age
+MRTCI_int_nacc <- lm(
+  MRTCI ~ sex + mean_fd + age_z + accumbens_resid * BPM_ATT_z,
+  data = dat %>% filter(keep170 == TRUE),
+  na.action = na.exclude
+)
+
+summary(MRTCI_int_nacc)
+
+# Johnson-Neyman analysis in BPM_ATT_z units
+jn_mrtci <- johnson_neyman(
+  MRTCI_int_nacc,
+  pred = "accumbens_resid",
+  modx = "BPM_ATT_z"
+)
+
+# View interval
+jn_mrtci
+
+jn_mrtci_plot <- jn_mrtci$plot
+
+# Main effect curve
+jn_mrtci_plot$layers[[1]]$aes_params$colour <- "black"
+jn_mrtci_plot$layers[[1]]$aes_params$linewidth <- 0.5
+
+# Confidence limit curves
+jn_mrtci_plot$layers[[2]]$aes_params$colour <- "grey50"
+jn_mrtci_plot$layers[[2]]$aes_params$linewidth <- 0.5
+
+jn_mrtci_plot$layers[[3]]$aes_params$colour <- "grey50"
+jn_mrtci_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Horizontal zero line
+jn_mrtci_plot$layers[[7]]$aes_params$colour <- "grey50"
+jn_mrtci_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Johnson-Neyman cutoff line
+jn_mrtci_plot$layers[[9]]$aes_params$colour <- "black"
+jn_mrtci_plot$layers[[9]]$aes_params$linetype <- "dashed"
+jn_mrtci_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+jn_mrtci_plot$layers[[10]]$aes_params$colour <- "black"
+jn_mrtci_plot$layers[[9]]$aes_params$linetype <- "dashed"
+jn_mrtci_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+# Range of observed data
+jn_mrtci_plot$layers[[8]]$aes_params$linewidth <- 0.7
+
+# Publication-style plot
+jn_mrtci_plot <- jn_mrtci_plot +
+  theme_classic() +
+  labs(
+    x = "BPM Attention Symptoms (z-scored)",
+    y = "Slope of NAcc Iron on MRTCI"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "#A65D00",
+      "#F3C75F"
+    )
+  ) +
+  theme(
+    plot.title = element_blank(),
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.position = "none"
+  )
+
+jn_mrtci_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 4/jn_mrtci_nacc_ATT_plot.pdf",
+  plot = jn_mrtci_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+)
+
+
+#incongruent
+# Refit using BPM attention rather than age
+MRTICI_int_nacc <- lm(
+  MRTICI ~ sex + mean_fd + age_z + accumbens_resid * BPM_ATT_z,
+  data = dat %>% filter(keep170 == TRUE),
+  na.action = na.exclude
+)
+
+summary(MRTICI_int_nacc)
+
+# Johnson-Neyman analysis in BPM_ATT_z units
+jn_mrtici <- johnson_neyman(
+  MRTICI_int_nacc,
+  pred = "accumbens_resid",
+  modx = "BPM_ATT_z"
+)
+
+# View interval
+jn_mrtici
+
+jn_mrtici_plot <- jn_mrtici$plot
+
+# Main effect curve
+jn_mrtici_plot$layers[[1]]$aes_params$colour <- "black"
+jn_mrtici_plot$layers[[1]]$aes_params$linewidth <- 0.5
+
+# Confidence limit curves
+jn_mrtici_plot$layers[[2]]$aes_params$colour <- "grey50"
+jn_mrtici_plot$layers[[2]]$aes_params$linewidth <- 0.5
+
+jn_mrtici_plot$layers[[3]]$aes_params$colour <- "grey50"
+jn_mrtici_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Horizontal zero line
+jn_mrtici_plot$layers[[7]]$aes_params$colour <- "grey50"
+jn_mrtici_plot$layers[[3]]$aes_params$linewidth <- 0.5
+
+# Johnson-Neyman cutoff line
+jn_mrtici_plot$layers[[9]]$aes_params$colour <- "black"
+jn_mrtici_plot$layers[[9]]$aes_params$linetype <- "dashed"
+jn_mrtici_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+jn_mrtici_plot$layers[[10]]$aes_params$colour <- "black"
+jn_mrtici_plot$layers[[9]]$aes_params$linetype <- "dashed"
+jn_mrtici_plot$layers[[9]]$aes_params$linewidth <- 0.5
+
+# Range of observed data
+jn_mrtici_plot$layers[[8]]$aes_params$linewidth <- 0.7
+
+# Publication-style plot
+jn_mrtici_plot <- jn_mrtici_plot +
+  theme_classic() +
+  labs(
+    x = "BPM Attention Symptoms (z-scored)",
+    y = "Slope of NAcc Iron on MRTICI"
+  ) +
+  scale_fill_manual(
+    values = c(
+      "#A65D00",
+      "#F3C75F"
+    )
+  ) +
+  theme(
+    plot.title = element_blank(),
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5),
+    legend.position = "none"
+  )
+
+jn_mrtici_plot
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 4/jn_mrtici_nacc_ATT_plot.pdf",
+  plot = jn_mrtici_plot,
+  units = "mm",
+  width = 45,
+  height = 33,
+  dpi = 300
+)
+
+```
+
+I also probably want to gather some additional information about BPM scales.
+
+
+```{r}
+dat170 <- dat %>%
+  filter(keep170 == TRUE)
+
+psych::describe(dat170[,58:60], na.rm = TRUE)
+
+ggplot(dat %>%
+         filter(keep170 == TRUE),
+       aes(x = age, y = BPM_ATT)) +
+  geom_point() +
+  geom_smooth(method = "gam")
+
+ggplot(dat %>%
+         filter(keep170 == TRUE),
+       aes(x = age, y = BPM_INT)) +
+  geom_point() +
+  geom_smooth(method = "gam")
+
+ggplot(dat %>%
+         filter(keep170 == TRUE),
+       aes(x = age, y = BPM_EXT)) +
+  geom_point() +
+  geom_smooth(method = "gam")
+
+
+#Seeing what the distributions look like as a figure in a similar style to others
+#Raincloud plot.
+
+bpm_dat <- dat %>%
+  filter(keep170 == TRUE) %>%
+  select(
+    BPM_ATT,
+    BPM_EXT,
+    BPM_INT,
+  ) %>%
+  pivot_longer(
+    everything(),
+    names_to = "BPM",
+    values_to = "Score"
+  ) %>%
+  mutate(
+    BPM = recode(
+      BPM,
+      BPM_ATT = "Caudate",
+      BPM_EXT = "Putamen",
+      BPM_INT = "NAcc"
+    )
+  )
+
+
+bpm_dist <- ggplot(
+  bpm_dat,
+  aes(
+    x = BPM,
+    y = Score,
+    fill = BPM
+    )
+  ) +
+  stat_halfeye(
+    adjust = .5,
+    width = .6,
+    justification = -.2,
+    point_colour = NA,
+    alpha = 0.7
+  ) +
+  geom_boxplot(
+    width = .12,
+    outlier.shape = NA
+  ) +
+  geom_jitter(
+    width = .08,
+    alpha = .1,
+    size = 0.3
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Caudate" = "#0072B2",
+      "Putamen" = "#009E73",
+      "NAcc" = "#E69F00"
+    )
+  ) +
+  theme_classic() +
+  theme(
+    legend.position = "none"
+  ) +
+  labs(
+    x = NULL,
+    y = "Score"
+  ) +
+  theme(
+      axis.title.x = element_text(size = 7),
+      axis.title.y = element_text(size = 7),
+      axis.text.x = element_text(size = 5),
+      axis.text.y = element_text(size = 5)
+)
+
+bpm_dist
+
+
+```
+
+
+Reliability check using item level data. Need to only calculate for the
+keep170 group of subjects (e.g., dat170).
+
+This is kind of a pain to figure out tbh.
+
+```{r}
+dat170_sub <- dat %>%
+  filter(keep170==TRUE) %>%
+  select(id, visit)
+
+bpm_w1 <- read.csv("C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/Data/BRANCH_BPM_P_Y.csv")
+bpm_w2 <- read.csv("C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/Data/BRANCH_BPM_2_P_Y.csv")
+
+
+bpm_w1 <- bpm_w1 %>%
+  rename(id = ID) %>%
+  mutate(
+    visit = "ses-01",
+    id = sub("^BRCH-", "sub-", id)
+  ) %>%
+  rename_with(~
+                gsub("PW1", "", .x))
+
+bpm_w2 <- bpm_w2 %>%
+  select(-Pages, -Uploaded..UTC., -Link, -Notes, -Filename.s., -Version) %>%
+  rename(id = ID) %>%
+  mutate(
+    visit = "ses-02",
+    id = sub("^BRCH-", "sub-", id)
+  ) %>%
+  rename_with(~
+                gsub("PW2", "", .x))
+
+
+
+#Binding rows
+bpm_all <- bind_rows(
+  bpm_w1,
+  bpm_w2
+)
+
+#Keep only subjects in the analytic sample
+bpm_analytic <- inner_join(
+  dat170_sub,
+  bpm_all,
+  by = c("id", "visit")
+)
+
+
+att_items <- paste0("BPM", c(1,3,4,5,10,14)) 
+int_items <- paste0("BPM", c(2,6,7,8,15,16,17)) 
+ext_items <- paste0("BPM", c(9,11,12,13,18,19)) 
+
+psych::alpha(bpm_analytic[, att_items])
+psych::alpha(bpm_analytic[, int_items])
+psych::alpha(bpm_analytic[, ext_items])
+
+psych::omega(bpm_analytic[, att_items])
+psych::omega(bpm_analytic[, int_items])
+psych::omega(bpm_analytic[, ext_items])
+```
+
+Nice.

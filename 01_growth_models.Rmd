@@ -1,0 +1,225 @@
+---
+title: "01_growth_models"
+output: html_document
+date: "2026-10-09"
+editor_options: 
+  chunk_output_type: console
+---
+
+Libraries and data
+
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+library(lme4)
+library(lmerTest)
+library(ggeffects)
+library(mgcv)
+library(interactions)
+library(gratia)
+library(tidyverse)
+
+setwd("C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker")
+
+dat <- read.csv("./Data/20261113_dr2star_flanker_bisbas_htks_cbq_bpm.csv", header = TRUE)
+```
+
+
+# Growth models
+This script just fits growth models for study variables of interest.
+
+## 20261009
+Starting with the tissue iron variables and the flanker variables
+
+#Creating avg for striatum without pallidum
+
+```{r}
+dat <- dat %>%
+  mutate(
+    striatum_avg = (caudate_avg + putamen_avg + accumbens_avg)/3
+    )
+```
+
+
+
+```{r}
+fit_growth_gam <- function(data,
+                           outcome,
+                           sample = c("all", "keep170", "keep300"),
+                           domain = c("roi", "flanker")) {
+
+  sample <- match.arg(sample)
+  domain <- match.arg(domain)
+
+  dat <- switch(
+    sample,
+    all     = dplyr::filter(data, TRUE),
+    keep170 = dplyr::filter(data, keep170),
+    keep300 = dplyr::filter(data, keep300)
+  )
+
+  outdir <- file.path(
+    "Results",
+    "growth",
+    domain,
+    sample
+  )
+
+  dir.create(
+    outdir,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+
+  form <- as.formula(
+    paste0(outcome, " ~ 1 + sex + mean_fd + s(age)")
+  )
+
+  mod <- mgcv::gam(
+    form,
+    data = dat,
+    method = "REML"
+  )
+  
+  # save model
+  saveRDS(
+    mod,
+    file.path(
+      outdir,
+      paste0("growth_", outcome, ".rds")
+    )
+  )
+  
+  # save smooth plot
+  p <- gratia::draw(mod) +
+    ggplot2::labs(
+      title = outcome,
+      subtitle = paste0(
+        sample,
+        " | n =",
+        nobs(mod),
+        " | edf =",
+        round(summary(mod)$s.table[1, "edf"],2)
+      )
+    ) +
+    ggplot2::theme_classic()
+  
+  #Save plot
+  ggplot2::ggsave(
+    filename = file.path(
+      outdir,
+      paste0("growth_", outcome, ".pdf")
+      ),
+      plot = p,
+      dpi = 300,
+      width = 6,
+      height = 4
+    )
+
+  sm <- summary(mod)
+  
+  sex_row <- grep("^sex", rownames(sm$p.table))
+  fd_row  <- grep("^mean_fd", rownames(sm$p.table))
+  
+  tibble::tibble(
+    #Usful information
+    outcome = outcome,
+    sample = sample,
+    domain = domain,
+    n = nobs(mod),
+    #Age effects
+    age_effect = rownames(sm$s.table)[1],
+    age_edf = sm$s.table[1, "edf"],
+    age_ref_df = sm$s.table[1, "Ref.df"],
+    age_F = sm$s.table[1, "F"],
+    age_p = sm$s.table[1, "p-value"],
+    #Sex effects
+    sex_b = sm$p.table[sex_row, "Estimate"],
+    sex_SE = sm$p.table[sex_row, "Std. Error"],
+    sex_t = sm$p.table[sex_row, "t value"],
+    sex_p = sm$p.table[sex_row, "Pr(>|t|)"],
+    # Motion effects
+    fd_b = sm$p.table[fd_row, "Estimate"],
+    fd_SE = sm$p.table[fd_row, "Std. Error"],
+    fd_t = sm$p.table[fd_row, "t value"],
+    fd_p = sm$p.table[fd_row, "Pr(>|t|)"],
+    #Global fit
+    r_sq = sm$r.sq,
+    dev_expl = sm$dev.expl
+  )
+}
+
+
+#Samples loop
+samples <- c("all", "keep170", "keep300")
+
+#ROI models
+rois <- c(
+  "striatum_avg",
+  "caudate_avg",
+  "putamen_avg",
+  "pallidum_avg",
+  "accumbens_avg"
+)
+
+samples <- c("all", "keep170", "keep300")
+
+roi_results <- bind_rows(
+  lapply(samples, function(s) {
+
+    bind_rows(
+      lapply(
+        rois,
+        fit_growth_gam,
+        data = dat,
+        sample = s,
+        domain = "roi"
+      )
+    )
+
+  })
+)
+
+roi_results
+
+#Flanker models
+flanker_vars <- c(
+  "CSS",
+  "AASS",
+  "MRTCI",
+  "MRTICI",
+  "RTI"
+)
+
+flanker_results <- bind_rows(
+  lapply(samples, function(s) {
+
+    bind_rows(
+      lapply(
+        flanker_vars,
+        fit_growth_gam,
+        data = dat,
+        sample = s,
+        domain = "flanker"
+      )
+    )
+
+  })
+)
+
+
+write.csv(
+  roi_results,
+  "Results/growth/roi/roi_results.csv",
+  row.names = FALSE
+)
+
+write.csv(
+  flanker_results,
+  "Results/growth/flanker/flanker_results.csv",
+  row.names = FALSE
+)
+```

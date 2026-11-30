@@ -1,0 +1,377 @@
+---
+title: "05_growth_figures"
+output: html_document
+date: "2026-10-16"
+editor_options: 
+  chunk_output_type: console
+---
+
+
+Libraries and data
+
+```{r}
+library(dplyr)
+library(stringr)
+library(tidyr)
+library(purrr)
+library(ggplot2)
+library(lme4)
+library(lmerTest)
+library(ggeffects)
+library(mgcv)
+library(interactions)
+library(gratia)
+library(tidyverse)
+library(ggdist)
+
+setwd("C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker")
+
+dat <- read.csv("./Data/20261113_dr2star_flanker_bisbas_htks_cbq_bpm.csv", header = TRUE)
+```
+
+Plotting function. Does a lot.
+
+```{r}
+pretty_var <- function(x) {
+  dplyr::recode(
+    x,
+
+    # Iron
+    accumbens_avg = "NAcc Iron",
+    caudate_avg   = "Caudate Iron",
+    putamen_avg   = "Putamen Iron",
+    pallidum_avg  = "Pallidum Iron",
+    striatum_avg  = "Striatum Iron",
+
+    # Flanker
+    AASS   = "Age Adjusted Standard Score",
+    CSS    = "Change Sensitive Score",
+    MRTCI  = "Median RT (Congruent Trials)",
+    MRTICI = "Median RT (Incongruent Trials)",
+    RTI    = "RT Interference",
+
+    .default = x
+  )
+}
+
+roi_cols <- c(
+  accumbens_avg = "#E69F00",  # orange
+  caudate_avg   = "#0072B2",  # blue
+  putamen_avg   = "#009E73",  # green
+  pallidum_avg  = "#CC79A7"   # purple
+)
+
+flanker_cols <- c(
+  CSS    = "black",
+  AASS   = "black",
+  MRTCI  = "black",
+  MRTICI = "black",
+  RTI    = "black"
+)
+
+plot_growth_gam <- function(data,
+                            outcome,
+                            sample = c("all", "keep170", "keep300"),
+                            domain = c("roi", "flanker")) {
+
+  sample <- match.arg(sample)
+  domain <- match.arg(domain)
+
+  dat <- switch(
+    sample,
+    all     = dplyr::filter(data, TRUE),
+    keep170 = dplyr::filter(data, keep170),
+    keep300 = dplyr::filter(data, keep300)
+  )
+
+  outdir <- file.path(
+    "Figures",
+    "growth",
+    domain,
+    sample
+  )
+
+  dir.create(
+    outdir,
+    recursive = TRUE,
+    showWarnings = FALSE
+  )
+  
+  line_col <- if (domain == "flanker") {
+    "black"
+    } else {
+      roi_cols[[outcome]]
+      }
+
+  p <- ggplot(
+    dat,
+    aes(
+      x = age,
+      y = .data[[outcome]]
+    )
+  ) +
+    geom_point(
+      alpha = .5,
+      size = 0.5
+    ) +
+    geom_smooth(
+      method = "gam",
+      formula = y ~ s(x, bs = "tp"),
+      method.args = list(method = "REML"),
+      color = line_col,
+      fill = line_col,
+      alpha = .3,
+      linewidth = 0.5
+    ) +
+    labs(
+      x = "Age (years)",
+      y = pretty_var(outcome)
+    ) +
+    theme_classic() +
+    theme(
+      axis.title.x = element_text(size = 7),
+      axis.title.y = element_text(size = 7),
+      axis.text.x = element_text(size = 5),
+      axis.text.y = element_text(size = 5)
+)
+
+  ggsave(
+    filename = file.path(
+      outdir,
+      paste0("growth_plot_", outcome, ".pdf")
+    ),
+    plot = p,
+    units = "mm",
+    width = 45,
+    height = 33,
+    dpi = 300
+  )
+
+  p
+}
+```
+
+Creating the figures
+
+```{r}
+rois <- c(
+  "accumbens_avg",
+  "caudate_avg",
+  "putamen_avg",
+  "pallidum_avg"
+)
+
+
+
+lapply(
+  rois,
+  plot_growth_gam,
+  data = dat,
+  sample = "all",
+  domain = "roi"
+)
+
+lapply(
+  rois,
+  plot_growth_gam,
+  data = dat,
+  sample = "keep170",
+  domain = "roi"
+)
+
+lapply(
+  rois,
+  plot_growth_gam,
+  data = dat,
+  sample = "keep300",
+  domain = "roi"
+)
+
+lapply(
+  flanker_vars,
+  plot_growth_gam,
+  data = dat,
+  sample = "all",
+  domain = "flanker"
+)
+
+lapply(
+  flanker_vars,
+  plot_growth_gam,
+  data = dat,
+  sample = "keep170",
+  domain = "flanker"
+)
+
+lapply(
+  flanker_vars,
+  plot_growth_gam,
+  data = dat,
+  sample = "keep300",
+  domain = "flanker"
+)
+
+
+```
+
+
+Distributions
+
+```{r}
+library(tidyverse)
+
+roi_dat <- dat %>%
+  filter(keep170 == TRUE) %>%
+  select(
+    caudate_avg,
+    putamen_avg,
+    accumbens_avg
+  ) %>%
+  pivot_longer(
+    everything(),
+    names_to = "ROI",
+    values_to = "dR2"
+  ) %>%
+  mutate(
+    ROI = recode(
+      ROI,
+      caudate_avg = "Caudate",
+      putamen_avg = "Putamen",
+      accumbens_avg = "NAcc"
+    )
+  )
+
+
+iron_dist <- ggplot(
+  roi_dat,
+  aes(
+    x = ROI,
+    y = dR2,
+    fill = ROI
+    )
+  ) +
+  stat_halfeye(
+    adjust = .5,
+    width = .6,
+    justification = -.2,
+    point_colour = NA,
+    alpha = 0.7
+  ) +
+  geom_boxplot(
+    width = .12,
+    outlier.shape = NA
+  ) +
+  geom_jitter(
+    width = .08,
+    alpha = .1,
+    size = 0.3
+  ) +
+  scale_fill_manual(
+    values = c(
+      "Caudate" = "#0072B2",
+      "Putamen" = "#009E73",
+      "NAcc" = "#E69F00"
+    )
+  ) +
+  theme_classic() +
+  theme(
+    legend.position = "none"
+  ) +
+  labs(
+    x = NULL,
+    y = "Tissue Iron"
+  ) +
+  theme(
+      axis.title.x = element_text(size = 7),
+      axis.title.y = element_text(size = 7),
+      axis.text.x = element_text(size = 5),
+      axis.text.y = element_text(size = 5)
+)
+
+iron_dist
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 2/iron_dist.pdf",
+  plot = iron_dist,
+  units = "mm",
+  width = 52,
+  height = 45,
+  dpi = 300
+  )
+```
+
+Distributions for flanker? Correlations?
+
+
+```{r}
+flanker_dat <- dat %>%
+  filter(keep170) %>%
+  select(
+    CSS,
+    #AASS,
+    MRTCI,
+    #RTI
+    MRTICI
+  ) %>%
+  mutate(
+    across(everything(), scale)
+  ) %>%
+  pivot_longer(
+    everything(),
+    names_to = "Measure",
+    values_to = "Score"
+  )
+
+flanker_dist <- ggplot(
+  flanker_dat,
+  aes(
+    x = Measure,
+    y = Score
+  )
+) +
+  stat_halfeye(
+    fill = "black",
+    color = "black",
+    alpha = .5,
+    adjust = .5,
+    width = .6,
+    justification = -.2,
+    point_colour = NA
+  ) +
+  geom_boxplot(
+    width = .12,
+    fill = "white",
+    outlier.shape = NA
+  ) +
+  geom_jitter(
+    width = .08,
+    alpha = .1,
+    size = .3
+  ) +
+  theme_classic() +
+  labs(
+    x = NULL,
+    y = "Standardized score"
+  ) +
+  theme(
+    legend.position = "none",
+    axis.title.x = element_text(size = 7),
+    axis.title.y = element_text(size = 7),
+    axis.text.x = element_text(size = 5),
+    axis.text.y = element_text(size = 5)
+  )
+
+flanker_dist
+
+
+ggsave(
+  filename = "C:/Users/djp94813/OneDrive - University of Georgia/Projects/GCDS/BRANCH/dr2star_flanker/figures/Figure 1/flanker_dist.pdf",
+  plot = flanker_dist,
+  units = "mm",
+  width = 50,
+  height = 45,
+  dpi = 300
+  )
+
+```
+
